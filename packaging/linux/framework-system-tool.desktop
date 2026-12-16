@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Framework System Tool
+GenericName=Hardware Monitor
+Comment=Monitor and control Framework laptop hardware
+Exec=framework-system-tool
+Icon=framework-system-tool
+Terminal=false
+Categories=System;Monitor;Settings;HardwareSettings;
+Keywords=framework;laptop;battery;fan;firmware;embedded controller;
+StartupNotify=true

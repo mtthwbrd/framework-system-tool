@@ -1,0 +1,55 @@
+#!/bin/sh
+# Privileged wrapper for framework_tool.
+#
+# pkexec runs this, not framework_tool directly, so the polkit policy is bound
+# to one fixed, root-owned path. Pointing the policy at framework_tool itself
+# would let any copy of that binary anywhere inherit the authorisation.
+#
+# Only root-owned system locations are searched. ~/.cargo/bin is deliberately
+# absent: a user-writable binary run as root is a privilege escalation. The
+# installer copies a cargo-built tool into /usr/local/bin instead.
+
+set -eu
+
+for arg in "$@"; do
+    # Compare the flag name only, so "--flash-ec=fw.bin" is caught as well as
+    # "--flash-ec fw.bin". The same rule is applied in the application.
+    name=${arg%%=*}
+    case "$name" in
+        --flash-ec|--flash-ro-ec|--flash-rw-ec|--flash-gpu-descriptor*|\
+        --dump-ec-flash|--dp-hdmi-update|--reboot-ec|--pd-reset|\
+        --pd-disable|--pd-enable|--remap-key|--thermalset)
+            echo "framework-system-tool-ec: $name is not permitted through this wrapper" >&2
+            exit 64
+            ;;
+    esac
+done
+
+tool=""
+for candidate in \
+    /usr/bin/framework_tool \
+    /usr/local/bin/framework_tool \
+    /run/current-system/sw/bin/framework_tool \
+    /snap/bin/framework-tool
+do
+    if [ -x "$candidate" ]; then
+        tool=$candidate
+        break
+    fi
+done
+
+if [ -z "$tool" ]; then
+    echo "framework-system-tool-ec: framework_tool not found in a system location" >&2
+    exit 127
+fi
+
+# Once pkexec has started this as root, the unprivileged app cannot kill it.
+# A hung EC call would then block the app's single worker forever, so impose
+# the time limit here, as root. "--console follow" is meant to run until
+# stopped, so it is exempt; the app ends it by closing the pipe.
+case " $* " in
+    *" --console follow "*|*" --console=follow "*)
+        exec "$tool" "$@"
+        ;;
+esac
+exec timeout --kill-after=5 30 "$tool" "$@"

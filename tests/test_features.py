@@ -1,0 +1,143 @@
+"""End-to-end test of history recording, profiles, diagnostics and the fan
+curve, driving the real GUI against tests/mock_framework_tool.py."""
+import os, sys, time, shutil, tempfile
+from pathlib import Path
+
+CFG = tempfile.mkdtemp()
+os.environ["XDG_CONFIG_HOME"] = CFG
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from framework_system_tool.config import Config, configure_logging  # noqa: E402
+configure_logging(False)
+from framework_system_tool.app import Application  # noqa: E402
+from framework_system_tool import history as H  # noqa: E402
+
+MOCK = str(Path(__file__).resolve().parent / "mock_framework_tool.py")
+
+cfg = Config()
+cfg.set("tool_path", MOCK)
+cfg.set("slow_interval", 5)
+cfg.set("fast_interval", 1)
+cfg.set("confirm_writes", False)
+cfg.set("history_interval", 30)
+
+app = Application(cfg)
+fails = []
+
+def settle(seconds=2.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.update(); time.sleep(0.02)
+
+def check(label, cond, detail=""):
+    print(f"  {'ok  ' if cond else 'FAIL'} {label}{'' if cond else ': ' + str(detail)}")
+    if not cond: fails.append(label)
+
+settle(3)
+check("tool discovered", app.tool.path is not None)
+check("history store live", app.history is not None and app.history.available)
+
+# --- history recording ---
+app._last_record = 0
+app._sample_history()
+# Wait for the outcome rather than a fixed sleep: a slow first start (cold
+# caches, a busy machine) once took longer than a fixed 4 s window.
+deadline = time.time() + 20
+while time.time() < deadline:
+    settle(0.5)
+    metrics = app.history.metrics()
+    if H.M_BATTERY_HEALTH in metrics and any(m.startswith(H.FAN_PREFIX) for m in metrics):
+        break
+check("battery health recorded", H.M_BATTERY_HEALTH in metrics, metrics)
+check("temps recorded", any(m.startswith(H.TEMP_PREFIX) for m in metrics), metrics)
+check("fans recorded", any(m.startswith(H.FAN_PREFIX) for m in metrics), metrics)
+s = app.history.series(H.M_BATTERY_HEALTH, hours=1)
+check("health value sane", s.latest is not None and 90 < s.latest < 100, s.latest)
+
+# --- history page renders with data ---
+app.show("HistoryPage"); settle(3)
+hp = app._pages["HistoryPage"]
+check("health chart has series", any(pts for _l,_c,pts in hp.health_chart._series))
+check("stats populated", "Samples" in hp.stats_grid._rows)
+for label, hours in [("7 days", 24*7), ("6 months", 24*182)]:
+    hp._set_range(hours, label); settle(1)
+check("range switching works", hp._hours == 24*182, hp._hours)
+
+# --- profiles ---
+app.show("ProfilesPage"); settle(2)
+pp = app._pages["ProfilesPage"]
+check("built-in profiles loaded", len(pp.store.profiles) == 3, [p.name for p in pp.store.profiles])
+travel = pp.store.get("Travel")
+check("travel summary", "charge 60%" in travel.summary(), travel.summary())
+pp._apply(travel); settle(4)
+check("profile applied ok", "applied" in pp.status.cget("text").lower(), pp.status.cget("text"))
+check("active profile saved", app.settings.get("active_profile") == "Travel")
+
+# A profile that only sets one thing must not emit other commands.
+from framework_system_tool.profiles import Profile  # noqa: E402
+only_charge = Profile(name="OnlyCharge", charge_limit=70)
+check("partial profile is partial", len(only_charge.commands()) == 1, only_charge.commands())
+
+# --- fan curve, driven through the real app ---
+app.show("ThermalPage"); settle(3)
+tp = app._pages["ThermalPage"]
+check("curve card built", hasattr(tp, "curve_chart"))
+check("sensor list from EC", "cpu_f75303@4d" in list(tp.curve_sensor.cget("values")),
+      tp.curve_sensor.cget("values"))
+tp._toggle_curve(); settle(1)
+check("curve running", app.fan_curve.running)
+# Make the next tick due without looking like a stall: last_tick=0 would make
+# elapsed enormous and correctly trip the watchdog.
+now = time.monotonic()
+app.fan_curve.last_tick = now - app.fan_curve.interval - 0.1
+app.fan_curve.tick(now=now)
+settle(3)
+check("curve set a duty", app.fan_curve.last_duty is not None, app.fan_curve.last_duty)
+check("curve read a temperature", app.fan_curve.last_temperature == 42.0, app.fan_curve.last_temperature)
+check("curve still running after tick", app.fan_curve.running)
+tp._toggle_curve(); settle(2)
+check("curve stopped", not app.fan_curve.running)
+
+# --- diagnostics ---
+app.show("ReportPage"); settle(2)
+rp = app._pages["ReportPage"]
+rp._collect()
+settle(12)
+md = rp._markdown
+check("report built", len(md) > 500, len(md))
+check("report has firmware", "Firmware versions" in md)
+check("report has battery", "Battery and charger" in md)
+check("serials redacted", "FRANGWA" in md and "038F" not in md,
+      "serial leaked" if "038F" in md else "model missing")
+rp.redact_var.set(False); rp._finish()
+check("redaction can be disabled", "038F" in rp._markdown)
+
+# --- closing with the curve in control restores the fans, even with slow work queued ---
+# The live-app race: a duty landed, slow work sat in the queue, and the old
+# close path discarded the queued restore. Drive the real app and check what
+# the mock tool was actually told, in order.
+import tempfile as _tf  # noqa: E402
+calls = Path(_tf.mkdtemp()) / "calls.log"
+os.environ["FWTOOL_MOCK_LOG"] = str(calls)
+os.environ["FWTOOL_MOCK_SLOW"] = "4"
+app.show("ThermalPage"); settle(1)
+app.fan_curve.interval = 3
+app.fan_curve.start()
+deadline = time.time() + 15
+while time.time() < deadline and not app.fan_curve.curve_owns_fans:
+    settle(0.5)
+settle(1.5)
+check("curve took the fans", app.fan_curve.curve_owns_fans)
+app.last_versions = None
+app.submit("test:slow", ["--versions"], lambda r: None, timeout=10)   # slow job queued
+settle(0.3)
+app._on_close()
+log_lines = [line for line in calls.read_text().splitlines() if line.startswith("--fan") or line.startswith("--auto")]
+check("fans were set before close", any(line.startswith("--fansetduty") for line in log_lines), log_lines)
+check("last fan command was --autofanctrl", log_lines and log_lines[-1] == "--autofanctrl", log_lines)
+check("controller no longer owns fans", not app.fan_curve.curve_owns_fans)
+os.environ.pop("FWTOOL_MOCK_LOG"); os.environ.pop("FWTOOL_MOCK_SLOW")
+settle(0.5)
+print("\nFAILED:", fails if fails else "none")
+shutil.rmtree(CFG, ignore_errors=True)
+sys.exit(1 if fails else 0)

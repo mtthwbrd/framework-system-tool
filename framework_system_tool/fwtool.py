@@ -1,0 +1,565 @@
+"""Locating, probing and invoking framework_tool.
+
+Everything that shells out lives here. Calls are serialised through a single
+worker thread: EC access is not safe to hammer concurrently, and it keeps the
+Tk main loop free.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import itertools
+import logging
+import os
+import platform
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .config import Config, bundle_dir
+from .parsers import parse_help_flags
+
+log = logging.getLogger(__name__)
+
+IS_WINDOWS = platform.system() == "Windows"
+TOOL_NAMES = ("framework_tool.exe",) if IS_WINDOWS else ("framework_tool", "framework-tool")
+
+# Installed by packaging/linux/install.sh alongside a polkit policy, so only
+# the framework_tool call is privileged rather than the whole GUI.
+PRIVILEGED_WRAPPER = "/usr/libexec/framework-system-tool-ec"
+
+# Root-owned locations the privileged wrapper will run framework_tool from.
+# Kept in step with packaging/linux/framework-system-tool-ec.
+SYSTEM_TOOL_PATHS = (
+    "/usr/bin/framework_tool",
+    "/usr/local/bin/framework_tool",
+    "/run/current-system/sw/bin/framework_tool",
+    "/snap/bin/framework-tool",
+)
+
+# Flags that can brick hardware or that have no business being driven from a
+# GUI. Blocked unconditionally, including from the raw command runner and the
+# Linux privileged wrapper. thermalset is here because there is no command to
+# put the factory thresholds back.
+FORBIDDEN_FLAGS = frozenset(
+    {
+        "flash-ec",
+        "flash-ro-ec",
+        "flash-rw-ec",
+        "flash-gpu-descriptor",
+        "flash-gpu-descriptor-file",
+        "dump-ec-flash",
+        "dp-hdmi-update",
+        "pd-reset",
+        "pd-disable",
+        "pd-enable",
+        "reboot-ec",
+        "remap-key",
+        "thermalset",
+    }
+)
+
+# Flags that change hardware state when given a value. Used to give writes
+# priority over routine reads.
+WRITE_FLAGS = frozenset(
+    {
+        "charge-limit",
+        "charge-current-limit",
+        "charge-rate-limit",
+        "kblight",
+        "fp-brightness",
+        "fp-led-level",
+        "tablet-mode",
+        "touchscreen-enable",
+        "inputdeck-mode",
+        "fansetduty",
+        "fansetrpm",
+        "autofanctrl",
+        "haptic-intensity",
+        "click-force",
+        "rgbkbd",
+        "ec-hib-delay",
+    }
+)
+
+# Job priorities for CommandQueue. Lower runs first. Fan control must never
+# wait behind a 40-second --versions call.
+PRIORITY_SAFETY = 0
+PRIORITY_WRITE = 5
+PRIORITY_READ = 10
+
+
+def forbidden_flag(args: Iterable[str]) -> str | None:
+    """The first forbidden flag in args, or None.
+
+    clap accepts "--flag value" and "--flag=value", so compare the flag name
+    only. Checking whole arguments let "--flash-ec=fw.bin" straight through.
+    """
+    for arg in args:
+        arg = str(arg)
+        if not arg.startswith("--"):
+            continue
+        name = arg[2:].split("=", 1)[0]
+        if name in FORBIDDEN_FLAGS or name.startswith("flash-gpu-descriptor"):
+            return f"--{name}"
+    return None
+
+
+# --- Elevation --------------------------------------------------------------
+
+
+def is_elevated() -> bool:
+    """True when the process can talk to the EC.
+
+    Windows needs Administrator for the EC driver. Linux needs root for both
+    the portio and cros-ec paths.
+    """
+    if IS_WINDOWS:
+        try:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:  # noqa: BLE001 - any failure means assume not elevated
+            return False
+    try:
+        return os.geteuid() == 0
+    except AttributeError:
+        return False
+
+
+def relaunch_elevated() -> bool:
+    """Restart this process with elevation. Returns True if the request went out.
+
+    The installed exe already requests elevation in its manifest, so this is
+    mainly for running from source. Under "python -m framework_system_tool",
+    sys.argv[0] is the package's __main__.py, which cannot be run as a plain
+    script (relative imports), so relaunch with -m instead.
+    """
+    if not IS_WINDOWS:
+        return False
+    try:
+        if getattr(sys, "frozen", False):
+            executable, args = sys.executable, sys.argv[1:]
+        else:
+            executable, args = sys.executable, ["-m", "framework_system_tool", *sys.argv[1:]]
+        params = subprocess.list2cmdline(args)
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", executable, params, None, 1)
+        return int(rc) > 32
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Elevation request failed: %s", exc)
+        return False
+
+
+# --- Discovery --------------------------------------------------------------
+
+
+def candidate_paths() -> list[Path]:
+    """Every plausible location for framework_tool, in priority order."""
+    out: list[Path] = []
+
+    for name in TOOL_NAMES:
+        # Bundled with the app. PyInstaller 6 onedir puts bundled binaries in
+        # _internal, which is what bundle_dir() returns when frozen.
+        out.append(bundle_dir() / "vendor" / name)
+        out.append(bundle_dir() / name)
+        if getattr(sys, "frozen", False):
+            out.append(Path(sys.executable).parent / name)
+        on_path = shutil.which(name)
+        if on_path:
+            out.append(Path(on_path))
+
+    if IS_WINDOWS:
+        # WinGet installs the portable package per-user by default, or under
+        # Program Files with --scope machine. The package folder carries a
+        # source hash suffix, so glob for it.
+        bases = []
+        if os.environ.get("LOCALAPPDATA"):
+            bases.append(Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet")
+        if os.environ.get("PROGRAMFILES"):
+            bases.append(Path(os.environ["PROGRAMFILES"]) / "WinGet")
+        for base in bases:
+            out.append(base / "Links" / "framework_tool.exe")
+            packages = base / "Packages"
+            if packages.is_dir():
+                try:
+                    out.extend(sorted(packages.glob("FrameworkComputer.framework_tool*/framework_tool.exe")))
+                except OSError:
+                    pass
+    else:
+        out.extend(Path(p) for p in SYSTEM_TOOL_PATHS)
+        out.append(Path.home() / ".cargo" / "bin" / "framework_tool")
+
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for path in out:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(path)
+    return unique
+
+
+def discover(preferred: str = "") -> Path | None:
+    if preferred:
+        candidate = Path(preferred)
+        if candidate.is_file():
+            return candidate
+        log.warning("Configured tool path does not exist: %s", preferred)
+    for path in candidate_paths():
+        try:
+            if path.is_file():
+                return path
+        except OSError:
+            continue
+    return None
+
+
+# --- Invocation -------------------------------------------------------------
+
+
+@dataclass
+class Result:
+    args: tuple[str, ...]
+    returncode: int
+    stdout: str
+    stderr: str
+    duration: float
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None and self.returncode == 0
+
+    @property
+    def text(self) -> str:
+        """Best available output, since some subcommands log to stderr."""
+        if self.error:
+            return self.error
+        return self.stdout if self.stdout.strip() else self.stderr
+
+
+def _no_window_kwargs() -> dict:
+    """Stop a console window flashing on every call under a windowed build."""
+    if not IS_WINDOWS:
+        return {}
+    startupinfo = subprocess.STARTUPINFO()
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo.wShowWindow = subprocess.SW_HIDE
+    return {
+        "startupinfo": startupinfo,
+        "creationflags": subprocess.CREATE_NO_WINDOW,
+    }
+
+
+# pkexec exit codes: 126 means the user dismissed or failed authentication,
+# 127 means not authorised (or the wrapper was missing).
+PKEXEC_DENIED = {126, 127}
+
+
+class FrameworkTool:
+    """Synchronous wrapper. Call through CommandQueue from the UI."""
+
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.path: Path | None = None
+        self.version: str = ""
+        self.flags: set[str] = set()
+        self.probe_error: str = ""
+        self.privilege_warning: str = ""
+        self._lock = threading.Lock()
+
+    # -- setup
+
+    def locate(self) -> Path | None:
+        self.path = discover(self.config.get("tool_path", ""))
+        return self.path
+
+    def probe(self) -> None:
+        """Discover the tool and read its capabilities from --help.
+
+        --help and --version never touch the EC, so they run unprivileged. Run
+        through pkexec they cost up to three password prompts before the
+        window was usable.
+        """
+        self.locate()
+        self.privilege_warning = self._check_privilege_setup()
+        if not self.path:
+            self.probe_error = "framework_tool was not found on this system."
+            self.flags = set()
+            return
+
+        help_result = self.run(["--help"], timeout=15, use_driver=False, privileged=False)
+        if not help_result.ok and not help_result.stdout.strip():
+            # Older builds print help to stdout when run with no arguments.
+            help_result = self.run([], timeout=15, use_driver=False, privileged=False)
+        self.flags = parse_help_flags(help_result.text)
+        self.probe_error = "" if self.flags else f"Could not read capabilities: {help_result.text[:200]}"
+
+        version_result = self.run(["--version"], timeout=15, use_driver=False, privileged=False)
+        self.version = version_result.text.strip().splitlines()[0] if version_result.text.strip() else ""
+
+    def _check_privilege_setup(self) -> str:
+        if IS_WINDOWS or self.config.get("privilege_helper", "") != "pkexec":
+            return ""
+        if not Path(PRIVILEGED_WRAPPER).is_file():
+            return (
+                "The pkexec helper is selected but its wrapper is not installed. "
+                "Run packaging/linux/install.sh."
+            )
+        if not any(Path(p).is_file() for p in SYSTEM_TOOL_PATHS):
+            return (
+                "framework_tool is not in a system location, so the privileged wrapper "
+                "cannot run it. Copy it to /usr/local/bin (install.sh offers to)."
+            )
+        return ""
+
+    def supports(self, *flags: str) -> bool:
+        """True if every named flag appears in the tool's help output."""
+        if not self.flags:
+            # Nothing probed successfully. Let the call through and let it fail
+            # honestly rather than hiding features on a bad probe.
+            return True
+        return all(f.lstrip("-") in self.flags for f in flags)
+
+    def _command(self, args: list[str], use_driver: bool, privileged: bool) -> list[str] | str:
+        """Build the full command line, or return an error string."""
+        # On Linux the EC needs root. Running the whole application as root
+        # would put Tk, SQLite and a network check in a privileged process and
+        # leave root-owned files in the user's config directory. Instead only
+        # this call is escalated, through a fixed wrapper covered by a polkit
+        # policy.
+        helper = self.config.get("privilege_helper", "") if privileged else ""
+        if helper and not IS_WINDOWS and not is_elevated():
+            if helper == "pkexec":
+                if not Path(PRIVILEGED_WRAPPER).is_file():
+                    # Plain "pkexec framework_tool" would prompt on every call,
+                    # which makes polling and the fan curve unusable. Refuse.
+                    return "The pkexec wrapper is not installed. Run packaging/linux/install.sh."
+                full = ["pkexec", PRIVILEGED_WRAPPER]
+            elif helper == "sudo":
+                # Only useful with a NOPASSWD rule; -n fails fast rather than
+                # hanging on a password prompt with no terminal.
+                full = ["sudo", "-n", str(self.path)]
+            else:
+                full = [str(self.path)]
+        else:
+            full = [str(self.path)]
+
+        driver = self.config.get("driver", "")
+        if use_driver and driver and self.supports("driver"):
+            full += ["--driver", driver]
+        return full + args
+
+    # -- running
+
+    def run(
+        self,
+        args: Sequence[str],
+        timeout: float = 25.0,
+        use_driver: bool = True,
+        privileged: bool = True,
+        lock_timeout: float | None = None,
+    ) -> Result:
+        args = [str(a) for a in args]
+
+        blocked = forbidden_flag(args)
+        if blocked:
+            return Result(tuple(args), -1, "", "", 0.0, f"{blocked} is blocked by this application.")
+
+        if not self.path:
+            self.locate()
+        if not self.path:
+            return Result(tuple(args), -1, "", "", 0.0, "framework_tool was not found.")
+
+        full = self._command(args, use_driver, privileged)
+        if isinstance(full, str):
+            return Result(tuple(args), -1, "", "", 0.0, full)
+
+        # EC access is single-threaded in the tool; serialise here too.
+        if not self._lock.acquire(timeout=-1 if lock_timeout is None else lock_timeout):
+            return Result(tuple(args), -1, "", "", 0.0, "framework_tool is busy.")
+        started = time.perf_counter()
+        try:
+            return self._spawn(args, full, timeout, started)
+        finally:
+            self._lock.release()
+
+    def _spawn(self, args: list[str], full: list[str], timeout: float, started: float) -> Result:
+        try:
+            proc = subprocess.Popen(
+                full,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                **_no_window_kwargs(),
+            )
+        except OSError as exc:
+            return Result(tuple(args), -1, "", "", time.perf_counter() - started, str(exc))
+
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # subprocess.run would kill and then wait without a limit. A child
+            # started through pkexec runs as root and cannot be killed from
+            # here, so that wait could block the worker forever. Kill if we
+            # can, wait briefly, and otherwise abandon it. The Linux wrapper
+            # applies its own time limit as root.
+            try:
+                proc.kill()
+            except (PermissionError, ProcessLookupError, OSError):
+                pass
+            try:
+                proc.communicate(timeout=2)
+            except (subprocess.TimeoutExpired, ValueError, OSError):
+                log.warning("Abandoned an unkillable framework_tool process: %s", " ".join(args))
+            elapsed = time.perf_counter() - started
+            log.warning("Timeout after %.1fs: %s", elapsed, " ".join(args))
+            return Result(tuple(args), -1, "", "", elapsed, f"Timed out after {timeout:.0f}s.")
+
+        elapsed = time.perf_counter() - started
+        error = None
+        if full[0] == "pkexec" and proc.returncode in PKEXEC_DENIED:
+            error = "Authorisation was refused or cancelled (pkexec)."
+        result = Result(tuple(args), proc.returncode, stdout or "", stderr or "", elapsed, error)
+        log.debug("run %s -> rc=%s in %.2fs", " ".join(args), result.returncode, elapsed)
+        return result
+
+    def stream(self, args: Sequence[str]) -> subprocess.Popen:
+        """Start a long-running command, e.g. `--console follow`.
+
+        The caller stops it by closing stdout (the tool exits on the broken
+        pipe, which works even when it runs as root under pkexec) and then
+        terminating it as a fallback.
+        """
+        args = [str(a) for a in args]
+        blocked = forbidden_flag(args)
+        if blocked:
+            raise PermissionError(f"{blocked} is blocked by this application.")
+        if not self.path:
+            self.locate()
+        if not self.path:
+            raise FileNotFoundError("framework_tool was not found.")
+        full = self._command(args, use_driver=True, privileged=True)
+        if isinstance(full, str):
+            raise PermissionError(full)
+        extra = {} if IS_WINDOWS else {"start_new_session": True}
+        return subprocess.Popen(
+            full,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            **_no_window_kwargs(),
+            **extra,
+        )
+
+
+# --- Async dispatch ---------------------------------------------------------
+
+
+@dataclass(order=True)
+class _Job:
+    priority: int
+    seq: int
+    key: str = field(compare=False)
+    args: tuple[str, ...] = field(compare=False)
+    callback: Callable[[Result], None] = field(compare=False)
+    timeout: float = field(compare=False, default=25.0)
+
+
+class CommandQueue:
+    """Runs framework_tool calls off the Tk thread and hands results back on it.
+
+    Jobs are keyed. Submitting a key that is already queued or in flight is a
+    no-op, which stops a fast refresh timer stacking up EC calls behind a slow
+    one. Jobs run in priority order, so fan control jumps the queue.
+    """
+
+    def __init__(self, tool: FrameworkTool) -> None:
+        self.tool = tool
+        self._in: queue.PriorityQueue = queue.PriorityQueue()
+        self._out: queue.Queue = queue.Queue()
+        self._pending: set[str] = set()
+        self._pending_lock = threading.Lock()
+        self._seq = itertools.count()
+        self._stop = threading.Event()
+        self._worker = threading.Thread(target=self._loop, name="fwtool-worker", daemon=True)
+        self._worker.start()
+
+    def submit(
+        self,
+        key: str,
+        args: Iterable[str],
+        callback: Callable[[Result], None],
+        timeout: float = 25.0,
+        priority: int = PRIORITY_READ,
+    ) -> bool:
+        if self._stop.is_set():
+            return False
+        with self._pending_lock:
+            if key in self._pending:
+                return False
+            self._pending.add(key)
+        self._in.put(_Job(priority, next(self._seq), key, tuple(str(a) for a in args), callback, timeout))
+        return True
+
+    def is_pending(self, key: str) -> bool:
+        with self._pending_lock:
+            return key in self._pending
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                job = self._in.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            if self._stop.is_set():
+                break
+            try:
+                result = self.tool.run(job.args, timeout=job.timeout)
+            except Exception as exc:  # noqa: BLE001 - worker must never die
+                log.exception("Worker error")
+                result = Result(job.args, -1, "", "", 0.0, str(exc))
+            self._out.put((job, result))
+
+    def drain(self, limit: int = 12) -> int:
+        """Deliver completed results. Call from the Tk thread only."""
+        delivered = 0
+        while delivered < limit:
+            try:
+                job, result = self._out.get_nowait()
+            except queue.Empty:
+                break
+            with self._pending_lock:
+                self._pending.discard(job.key)
+            try:
+                job.callback(result)
+            except Exception:  # noqa: BLE001 - a bad callback must not stop the pump
+                log.exception("Callback error for %s", job.key)
+            delivered += 1
+        return delivered
+
+    def busy(self) -> int:
+        with self._pending_lock:
+            return len(self._pending)
+
+    def shutdown(self, wait: float = 0.0) -> None:
+        """Stop the worker. Queued jobs are discarded.
+
+        Anything that must run at exit (restoring fan control) is called
+        directly afterwards with FrameworkTool.run, not through the queue.
+        """
+        self._stop.set()
+        if wait > 0:
+            self._worker.join(timeout=wait)

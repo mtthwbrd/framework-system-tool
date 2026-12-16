@@ -1,0 +1,111 @@
+# Builds and tests on every push. A tag such as v2.2.0 also attaches the
+# Windows installer and the Linux build to a GitHub release.
+#
+# The Windows installer has to be built on Windows: PyInstaller does not
+# cross-compile. This is the clean place to do it, from a known toolchain,
+# rather than on the machine you are about to install onto.
+
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb
+
+      # The distribution Python, because that is the one with Tk.
+      - name: Python packages
+        run: /usr/bin/python3 -m pip install --break-system-packages -e ".[build]" ruff
+
+      - name: Lint
+        run: /usr/bin/python3 -m ruff check .
+
+      - name: Tests
+        env:
+          PYTHONPATH: .
+        run: |
+          /usr/bin/python3 tests/test_parsers.py
+          /usr/bin/python3 tests/test_fancurve.py
+          /usr/bin/python3 tests/test_safety.py
+          xvfb-run -a /usr/bin/python3 tests/test_smoke.py
+          xvfb-run -a /usr/bin/python3 tests/test_integration.py
+          xvfb-run -a /usr/bin/python3 tests/test_features.py
+
+      - name: PyInstaller
+        run: /usr/bin/python3 -m PyInstaller packaging/framework_system_tool.spec --clean --noconfirm
+
+      - name: Frozen build starts
+        run: |
+          ./dist/FrameworkSystemTool/FrameworkSystemTool --version
+          XDG_CONFIG_HOME=$RUNNER_TEMP/cfg timeout 20 xvfb-run -a \
+            ./dist/FrameworkSystemTool/FrameworkSystemTool --self-test
+
+      - name: Package
+        run: |
+          version=$(/usr/bin/python3 -c "import framework_system_tool as f; print(f.__version__)")
+          tar -C dist -czf "FrameworkSystemTool-$version-linux-x86_64.tar.gz" FrameworkSystemTool
+          /usr/bin/python3 -m pip wheel --no-deps -w wheel .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            FrameworkSystemTool-*-linux-x86_64.tar.gz
+            wheel/*.whl
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The runner image normally ships Inno Setup 6. Only install it if not.
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") {
+            Write-Host "Inno Setup 6 already present"
+          } else {
+            choco install innosetup --version 6.7.3 --no-progress -y
+          }
+
+      - name: Build
+        shell: pwsh
+        run: packaging/build_windows.ps1 -PythonExe python
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: packaging/output/*.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes \
+            artifacts/windows/*.exe artifacts/linux/*.tar.gz

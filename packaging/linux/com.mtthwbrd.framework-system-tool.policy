@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
+
+<!--
+  Reading the embedded controller needs root. Running the whole GUI as root is
+  the wrong answer: it puts a Tk application, a SQLite database and a network
+  update check in a privileged process, and writes root-owned files into the
+  user's config directory. Instead only the framework_tool call is
+  privileged, through a fixed wrapper that refuses every destructive flag.
+
+  allow_active is "yes": a program in the logged-in local session may run the
+  wrapper without a password. This is deliberate. The previous setting,
+  auth_admin_keep, expires after about five minutes, after which every poll
+  and every fan curve reading raised a password dialog, and an unattended fan
+  restore could time out waiting for it with the fans pinned. A fan control
+  loop cannot work behind an expiring prompt.
+
+  What that exposes: anything running as you, at your active desktop, can
+  change charge limits, backlight and fan settings. It cannot flash firmware,
+  reboot the EC, remap keys or change thermal thresholds (the wrapper refuses
+  those), and remote or inactive sessions still need an admin password.
+
+  To require a password instead, change allow_active to auth_admin_keep and do
+  not use the fan curve on Linux.
+-->
+<policyconfig>
+  <vendor>Matt Bird</vendor>
+  <vendor_url>https://mtthwbrd.com</vendor_url>
+
+  <action id="com.mtthwbrd.framework-system-tool.ec-access">
+    <description>Access the Framework embedded controller</description>
+    <message>Authentication is required to read or change Framework hardware settings</message>
+    <icon_name>framework-system-tool</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/framework-system-tool-ec</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>

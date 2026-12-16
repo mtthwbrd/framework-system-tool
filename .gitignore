@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ruff_cache/
+build/
+dist/
+packaging/output/
+packaging/vendor/
+.venv/
+.venv-build/
+wheel/

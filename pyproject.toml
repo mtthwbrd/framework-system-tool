@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "framework-system-tool"
+dynamic = ["version"]
+description = "Desktop front end for Framework Computer's framework_tool CLI"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Matt Bird" }]
+keywords = ["framework", "laptop", "embedded-controller", "hardware", "tkinter"]
+classifiers = [
+    "Environment :: X11 Applications",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Hardware",
+]
+
+# psutil is the only runtime dependency. tkinter ships with CPython on Windows;
+# on Fedora it needs python3-tkinter from the distribution.
+dependencies = ["psutil>=5.9"]
+
+[project.optional-dependencies]
+build = ["pyinstaller>=6.3"]
+
+[project.gui-scripts]
+framework-system-tool = "framework_system_tool.__main__:main"
+
+[project.urls]
+Homepage = "https://mtthwbrd.com"
+
+[tool.setuptools.dynamic]
+# Single source of truth: framework_system_tool/__init__.py. The PyInstaller
+# spec and the Windows build script read it from there too.
+version = { attr = "framework_system_tool.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["framework_system_tool*"]
+
+[tool.setuptools.data-files]
+# Only used by a system-wide pip install; install.sh handles the normal case.
+"share/applications" = ["packaging/linux/framework-system-tool.desktop"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP", "SIM", "I"]
+# SIM105: contextlib.suppress is no clearer than try/except/pass for the
+# single-statement cleanup paths here, and it adds an import to five modules.
+ignore = ["E501", "SIM105"]
+
+[tool.ruff.lint.per-file-ignores]
+# The test scripts set XDG_CONFIG_HOME before importing the package, so their
+# imports cannot be at the top of the file.
+"tests/*" = ["E401", "E402", "E701", "E702", "I001"]
