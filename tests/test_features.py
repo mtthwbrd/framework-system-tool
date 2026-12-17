@@ -4,7 +4,9 @@ import os, sys, time, shutil, tempfile
 from pathlib import Path
 
 CFG = tempfile.mkdtemp()
-os.environ["XDG_CONFIG_HOME"] = CFG
+# Windows reads APPDATA, everything else XDG_CONFIG_HOME. Set both, or the
+# test writes to the real user config.
+os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = CFG
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from framework_system_tool.config import Config, configure_logging  # noqa: E402
@@ -15,6 +17,7 @@ from framework_system_tool import history as H  # noqa: E402
 MOCK = str(Path(__file__).resolve().parent / "mock_framework_tool.py")
 
 cfg = Config()
+assert str(cfg.path).startswith(CFG), f"config escaped the temp dir: {cfg.path}"
 cfg.set("tool_path", MOCK)
 cfg.set("slow_interval", 5)
 cfg.set("fast_interval", 1)

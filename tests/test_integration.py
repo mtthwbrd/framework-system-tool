@@ -1,14 +1,18 @@
 """Integration test: real GUI against a mock framework_tool, checking that
 parsed values actually land in the widgets."""
-import os, sys, time
+import os, sys, tempfile, time
 from pathlib import Path
-os.environ["XDG_CONFIG_HOME"] = "/tmp/fwcfg2"
+CFG = tempfile.mkdtemp(prefix="fwcfg-")
+# Windows reads APPDATA, everything else XDG_CONFIG_HOME. Set both, or the
+# test writes to the real user config.
+os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = CFG
 
 from framework_system_tool.config import Config, configure_logging
 configure_logging(False)
 from framework_system_tool.app import Application
 
 cfg = Config()
+assert str(cfg.path).startswith(CFG), f"config escaped the temp dir: {cfg.path}"
 cfg.set("tool_path", str(Path(__file__).resolve().parent / "mock_framework_tool.py"))
 cfg.set("slow_interval", 0)
 cfg.set("fast_interval", 1)

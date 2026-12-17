@@ -127,6 +127,20 @@ jobs:
             choco install innosetup --version 6.7.3 --no-progress -y
           }
 
+      # build_windows.ps1 only runs the suites that need no display. The
+      # runner has a desktop, so run all six here: the GUI ones once wrote to
+      # the real %APPDATA% config and could not launch the .py mock on Windows.
+      - name: Tests
+        shell: pwsh
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pip install -e .
+          foreach ($t in "parsers", "fancurve", "safety", "smoke", "integration", "features") {
+            python "tests/test_$t.py"
+            if ($LASTEXITCODE) { throw "test_$t failed" }
+          }
+
       - name: Build
         shell: pwsh
         run: packaging/build_windows.ps1 -PythonExe python
