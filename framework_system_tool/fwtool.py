@@ -349,6 +349,12 @@ class FrameworkTool:
                 full = ["sudo", "-n", str(self.path)]
             else:
                 full = [str(self.path)]
+        elif self.path.suffix.lower() == ".py" and not getattr(sys, "frozen", False):
+            # The test mock. Linux runs it by its shebang; Windows cannot run a
+            # .py at all. Going through the interpreter keeps it the direct
+            # child, so a timeout kill still reaches it. Never when frozen:
+            # there sys.executable is this app.
+            full = [sys.executable, str(self.path)]
         else:
             full = [str(self.path)]
 

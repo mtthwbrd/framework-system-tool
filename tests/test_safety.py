@@ -80,6 +80,47 @@ def test_thermalset_is_forbidden():
     assert "thermalset" in FORBIDDEN_FLAGS
 
 
+# --- The mock as a .py tool path ---------------------------------------------
+# Windows cannot execute a .py file directly (WinError 193), so the GUI tests
+# could not reach the mock there. A .py tool path runs through the current
+# interpreter, except in a frozen build, where sys.executable is the app.
+
+MOCK = Path(__file__).resolve().parent / "mock_framework_tool.py"
+
+
+def test_py_tool_path_runs_through_interpreter():
+    tool = _tool()
+    tool.path = MOCK
+    full = tool._command(["--versions"], use_driver=False, privileged=False)
+    assert full == [sys.executable, str(MOCK), "--versions"], full
+
+
+def test_py_tool_path_not_rewritten_when_frozen():
+    tool = _tool()
+    tool.path = MOCK
+    sys.frozen = True
+    try:
+        full = tool._command(["--versions"], use_driver=False, privileged=False)
+    finally:
+        del sys.frozen
+    assert full == [str(MOCK), "--versions"], full
+
+
+def test_py_tool_path_runs_mock_end_to_end():
+    tool = _tool()
+    tool.path = MOCK
+    result = tool.run(["--help"], use_driver=False, privileged=False, timeout=20)
+    assert result.returncode == 0, (result.returncode, result.stderr, result.error)
+    assert "--charge-limit" in result.stdout
+
+
+def test_py_tool_path_still_blocks_forbidden_flags():
+    tool = _tool()
+    tool.path = MOCK
+    result = tool.run(["--flash-ec=fw.bin"], use_driver=False, privileged=False)
+    assert result.returncode == -1 and "blocked" in (result.error or ""), result
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

@@ -1,7 +1,10 @@
 """Headless smoke test: build every page, switch to each, run both refresh
 paths, cycle all three themes. Nothing here needs framework_tool to exist."""
-import os, sys, traceback
-os.environ.setdefault("XDG_CONFIG_HOME", "/tmp/fwcfg")
+import os, sys, tempfile, traceback
+CFG = tempfile.mkdtemp(prefix="fwcfg-")
+# Windows reads APPDATA, everything else XDG_CONFIG_HOME. Set both, or the
+# test writes to the real user config.
+os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = CFG
 
 from framework_system_tool.config import Config, configure_logging
 configure_logging(True)
@@ -9,6 +12,7 @@ from framework_system_tool.app import Application
 from framework_system_tool import theme
 
 cfg = Config()
+assert str(cfg.path).startswith(CFG), f"config escaped the temp dir: {cfg.path}"
 cfg.set("slow_interval", 0)   # no background EC polling during the test
 cfg.set("fast_interval", 1)
 
