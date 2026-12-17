@@ -183,9 +183,19 @@ For an installed copy, `packaging/linux/install.sh` is the normal route.
 
 ### GitHub Actions
 
-`.github/workflows/build.yml` builds and tests both platforms on every push
-and attaches the Windows installer and Linux build to a release when you push
-a `v*` tag.
+`.github/workflows/build.yml` builds and tests both platforms on every push.
+It attaches the Windows installer and Linux build to a release when you push
+a `v*` or `V*` tag, when you publish a release on GitHub, or when you run it by
+hand with `release_tag` set:
+
+```
+gh workflow run build.yml -f release_tag=V2.2.0
+```
+
+The manual run is the way to add assets to a release whose tagged commit
+predates the release trigger, because a release event runs the workflow file
+from the tagged commit. The tag must match `__version__`, with or without the
+leading v.
 
 ### Self-test
 

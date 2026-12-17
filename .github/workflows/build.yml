@@ -1,5 +1,18 @@
-# Builds and tests on every push. A tag such as v2.2.0 also attaches the
-# Windows installer and the Linux build to a GitHub release.
+# Builds and tests on every push. Three things also attach the Windows
+# installer and the Linux build to a GitHub release:
+#
+#   - pushing a tag v2.2.0 or V2.2.0 (the release is created if missing)
+#   - publishing a release in the GitHub UI
+#   - running this workflow by hand with release_tag set, which builds that
+#     tag's code and uploads to its existing release
+#
+# A release event runs the workflow file from the tagged commit, not from
+# main, so a tag made before this file had the release trigger can only get
+# its assets through the manual run.
+#
+# Publishing a release for a new tag in the UI fires both the tag push and
+# the release event. Uploads use --clobber and the release job is serialised
+# per tag, so the second run just replaces the same files.
 #
 # The Windows installer has to be built on Windows: PyInstaller does not
 # cross-compile. This is the clean place to do it, from a known toolchain,
@@ -10,18 +23,45 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    # Tag filters are case sensitive.
+    tags: ["v*", "V*"]
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to build and attach assets to (e.g. V2.2.0). Leave blank for a plain build."
+        required: false
+        default: ""
 
 permissions:
   contents: write
+
+# The tag whose release gets the assets, or empty for an ordinary build.
+# Job-level `if:` cannot read env, so the release job repeats this expression.
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
 
 jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
+      # A manual release run builds the tag, not the branch it was started from.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      # Stops a v2.3.0 tag on 2.2.0 code from shipping mislabelled assets.
+      - name: Tag matches version
+        if: env.RELEASE_TAG != ''
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' framework_system_tool/__init__.py)
+          tag_version="${RELEASE_TAG#[vV]}"
+          if [ "$tag_version" != "$version" ]; then
+            echo "::error::Tag $RELEASE_TAG does not match __version__ $version"
+            exit 1
+          fi
 
       - name: System packages
         run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb
@@ -70,6 +110,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
@@ -95,9 +137,12 @@ jobs:
           path: packaging/output/*.exe
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event.release.tag_name || inputs.release_tag || startsWith(github.ref, 'refs/tags/')
     needs: [linux, windows]
     runs-on: ubuntu-24.04
+    concurrency:
+      group: release-${{ github.event.release.tag_name || inputs.release_tag || github.ref_name }}
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -106,6 +151,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" --generate-notes \
+          # A release made in the UI already exists; a bare tag push needs one.
+          # A release created here with GITHUB_TOKEN does not retrigger the workflow.
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --title "$RELEASE_TAG" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             artifacts/windows/*.exe artifacts/linux/*.tar.gz
