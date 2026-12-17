@@ -12,13 +12,14 @@ test first, and the fan curve never runs unattended.
 
 ## Phase 1: Releases
 
-- [ ] Workflow also runs on `release: published`, on `V*` as well as `v*`
+- [x] Workflow also runs on `release: published`, on `V*` as well as `v*`
       tags, and by hand with `release_tag`; uploads to the triggering
-      release (branch `ci/release-assets`)
-- [ ] Re-publish 2.2.0 so it gets its installer and Linux build
-- [ ] Windows test harness: GUI suites ran against the real `%APPDATA%`
+      release (PR #1)
+- [x] Re-publish 2.2.0 so it gets its installer and Linux build (manual run
+      with `release_tag=V2.2.0`, 17 Dec)
+- [x] Windows test harness: GUI suites ran against the real `%APPDATA%`
       config and could not launch the `.py` mock; CI's Windows job now runs
-      all six (branch `tests/windows-harness`). Found while doing the above.
+      all six (PR #2). Found while doing the above.
 
 ## Phase 2: Windows bring-up
 
