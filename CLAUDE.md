@@ -69,7 +69,8 @@ framework_system_tool/
   pages/          one module per screen group, all subclass pages/base.Page
 packaging/        PyInstaller spec, Inno Setup script, Linux polkit policy and wrapper
 packaging/launch.py  PyInstaller entry point (never point the spec at __main__.py)
-.github/workflows/build.yml  CI for both platforms, releases on v* tags
+.github/workflows/build.yml  CI for both platforms; attaches release assets on
+                  v*/V* tags, release published, or manual run with release_tag
 tests/            six test scripts plus the mock framework_tool
 ```
 
