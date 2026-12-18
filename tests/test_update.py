@@ -14,7 +14,12 @@ CFG = tempfile.mkdtemp(prefix="fwcfg-")
 os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = CFG
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from framework_system_tool import github, updates  # noqa: E402
 from framework_system_tool import selfupdate as su  # noqa: E402
+
+# Application normally points this at the allow_network setting. The
+# downloads below read file:// URLs, so let them through.
+github.allowed = lambda: True
 
 ROOT = Path(__file__).resolve().parent.parent
 EXE = "FrameworkSystemTool-Setup-2.3.0.exe"
@@ -330,6 +335,77 @@ def test_installer_restarts_app_only_for_the_updater():
 def test_release_publishes_checksums():
     wf = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
     assert "SHA256SUMS" in wf
+
+
+# --- github client --------------------------------------------------------------
+
+
+class _HTTPFail(Exception):
+    def __init__(self, code):
+        super().__init__(f"HTTP {code}")
+        self.code = code
+
+
+def _raises(fn):
+    try:
+        fn()
+    except github.GitHubError as exc:
+        return str(exc)
+    raise AssertionError("expected GitHubError")
+
+
+def test_network_refused_until_allowed():
+    src = Path(tempfile.mkdtemp()) / "x.bin"
+    src.write_bytes(b"data")
+    dest = Path(tempfile.mkdtemp()) / "out" / "x.bin"
+    github.allowed = lambda: False
+    try:
+        assert "Network use is off" in _raises(lambda: github.open_url(src.as_uri()))
+        try:
+            su.download(src.as_uri(), dest, hashlib.sha256(b"data").hexdigest())
+            raise AssertionError("download ran with the network off")
+        except su.UpdateError:
+            pass
+        assert not dest.exists()
+        assert updates.fetch_latest_tool_release().error.startswith("Network use is off")
+        try:
+            su.check(current="2.2.0", system="win32")
+            raise AssertionError("check ran with the network off")
+        except su.UpdateError as exc:
+            assert "Network use is off" in str(exc)
+    finally:
+        github.allowed = lambda: True
+
+
+def test_latest_release_maps_http_errors():
+    def failing(code):
+        def fetch(url):
+            raise _HTTPFail(code)
+        return fetch
+
+    assert "rate limit" in _raises(lambda: github.latest_release("a/b", failing(403)))
+    assert "No published release" in _raises(lambda: github.latest_release("a/b", failing(404)))
+    assert "Could not reach" in _raises(lambda: github.latest_release("a/b", failing(500)))
+
+
+def test_latest_release_rejects_non_object():
+    assert "unexpected" in _raises(lambda: github.latest_release("a/b", lambda url: ["not", "a", "release"]))
+
+
+def test_tool_release_asks_framework_repo():
+    seen = []
+    release = updates.fetch_latest_tool_release(
+        lambda url: seen.append(url) or {"tag_name": "v0.6.5", "html_url": "https://x", "published_at": "2026-11-02T10:00:00Z"}
+    )
+    assert seen == ["https://api.github.com/repos/FrameworkComputer/framework-system/releases/latest"], seen
+    assert (release.tag, release.url, release.published, release.error) == ("v0.6.5", "https://x", "2026-11-02", "")
+
+
+def test_tool_release_reports_errors():
+    def fetch(url):
+        raise _HTTPFail(403)
+
+    assert "rate limit" in updates.fetch_latest_tool_release(fetch).error
 
 
 if __name__ == "__main__":

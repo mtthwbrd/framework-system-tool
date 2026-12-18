@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from . import __app_name__, hidpi, selfupdate, theme
+from . import __app_name__, github, hidpi, selfupdate, theme
 from . import config as config_module
 from . import history as history_module
 from .compat import IS_WINDOWS
@@ -41,6 +41,8 @@ class Application(tk.Tk):
     def __init__(self, config: Config) -> None:
         super().__init__()
         self.settings = config
+        # The only switch for network use: github.py asks this before every request.
+        github.allowed = lambda: bool(self.settings.get("allow_network"))
         self.palette = theme.get(config.get("theme"))
         self.elevated = is_elevated()
 

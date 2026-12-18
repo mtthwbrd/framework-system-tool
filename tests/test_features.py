@@ -122,11 +122,16 @@ from framework_system_tool import updates as UP  # noqa: E402
 _found = SU.Found(version=(9, 9, 9), tag="v9.9.9", page_url="https://example.invalid/v9.9.9",
                   asset_name="FrameworkSystemTool-Setup-9.9.9.exe", asset_url="https://example.invalid/a",
                   size=1, sums_url="https://example.invalid/s")
-_real = (SU.check, SU.fetch_installer, SU.why_not_install, _mb.askokcancel, app.install_update, UP.check_async)
-UP.check_async = lambda cb: cb(UP.ToolRelease(error="offline in tests"))
+_real = (SU.check, SU.fetch_installer, SU.why_not_install, _mb.askokcancel, app.install_update, UP.fetch_latest_tool_release)
+UP.fetch_latest_tool_release = lambda: UP.ToolRelease(error="offline in tests")
 SU.check = lambda: _found
 SU.why_not_install = lambda: None
 check("start-up check is off by default", cfg.get("check_app_updates") is False)
+from framework_system_tool import github as GH  # noqa: E402
+cfg.set("allow_network", False)
+check("github refuses while network use is off", GH.allowed() is False)
+cfg.set("allow_network", True)
+check("github follows the allow_network setting", GH.allowed() is True)
 cfg.set("allow_network", True); cfg.set("last_app_update_check", 0)
 app.hide_banner()
 app._startup_update_check(); settle(1.0)
@@ -170,7 +175,7 @@ check("install hands the verified file and hash to the app",
 SU.fetch_installer = lambda found: (_ for _ in ()).throw(SU.UpdateError("bad checksum"))
 rp._install_update(); settle(1.0)
 check("a failed download is explained", "bad checksum" in rp.app_status.cget("text"))
-SU.check, SU.fetch_installer, SU.why_not_install, _mb.askokcancel, app.install_update, UP.check_async = _real
+SU.check, SU.fetch_installer, SU.why_not_install, _mb.askokcancel, app.install_update, UP.fetch_latest_tool_release = _real
 _closed = []
 _real_close = app._on_close
 app._on_close = lambda: _closed.append(True)
