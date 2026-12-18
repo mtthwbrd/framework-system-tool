@@ -155,6 +155,19 @@ def relaunch_elevated() -> bool:
 # --- Discovery --------------------------------------------------------------
 
 
+def launch_command(path: Path) -> list[str]:
+    """How to start the tool at path directly, without a privilege helper.
+
+    A .py path is the test mock. Linux runs it by its shebang; Windows cannot
+    run a .py at all. Going through the interpreter keeps it the direct child,
+    so a timeout kill still reaches it. Never when frozen: there
+    sys.executable is this app.
+    """
+    if path.suffix.lower() == ".py" and not getattr(sys, "frozen", False):
+        return [sys.executable, str(path)]
+    return [str(path)]
+
+
 def candidate_paths() -> list[Path]:
     """Every plausible location for framework_tool, in priority order."""
     out: list[Path] = []
@@ -314,6 +327,25 @@ class FrameworkTool:
             return True
         return all(f.lstrip("-") in self.flags for f in flags)
 
+    def _prepare(self, args: Sequence[str], use_driver: bool, privileged: bool) -> tuple[list[str], list[str]]:
+        """The safety checks every call goes through, then the command line.
+
+        Returns (args, full command). Raises PermissionError for a forbidden
+        flag or a refused privilege helper, FileNotFoundError with no tool.
+        """
+        args = [str(a) for a in args]
+        blocked = forbidden_flag(args)
+        if blocked:
+            raise PermissionError(f"{blocked} is blocked by this application.")
+        if not self.path:
+            self.locate()
+        if not self.path:
+            raise FileNotFoundError("framework_tool was not found.")
+        full = self._command(args, use_driver, privileged)
+        if isinstance(full, str):
+            raise PermissionError(full)
+        return args, full
+
     def _command(self, args: list[str], use_driver: bool, privileged: bool) -> list[str] | str:
         """Build the full command line, or return an error string."""
         # On Linux the EC needs root. Running the whole application as root
@@ -334,15 +366,9 @@ class FrameworkTool:
                 # hanging on a password prompt with no terminal.
                 full = ["sudo", "-n", str(self.path)]
             else:
-                full = [str(self.path)]
-        elif self.path.suffix.lower() == ".py" and not getattr(sys, "frozen", False):
-            # The test mock. Linux runs it by its shebang; Windows cannot run a
-            # .py at all. Going through the interpreter keeps it the direct
-            # child, so a timeout kill still reaches it. Never when frozen:
-            # there sys.executable is this app.
-            full = [sys.executable, str(self.path)]
+                full = launch_command(self.path)
         else:
-            full = [str(self.path)]
+            full = launch_command(self.path)
 
         driver = self.config.get("driver")
         if use_driver and driver and self.supports("driver"):
@@ -359,20 +385,10 @@ class FrameworkTool:
         privileged: bool = True,
         lock_timeout: float | None = None,
     ) -> Result:
-        args = [str(a) for a in args]
-
-        blocked = forbidden_flag(args)
-        if blocked:
-            return Result(tuple(args), -1, "", "", 0.0, f"{blocked} is blocked by this application.")
-
-        if not self.path:
-            self.locate()
-        if not self.path:
-            return Result(tuple(args), -1, "", "", 0.0, "framework_tool was not found.")
-
-        full = self._command(args, use_driver, privileged)
-        if isinstance(full, str):
-            return Result(tuple(args), -1, "", "", 0.0, full)
+        try:
+            args, full = self._prepare(args, use_driver, privileged)
+        except (PermissionError, FileNotFoundError) as exc:
+            return Result(tuple(str(a) for a in args), -1, "", "", 0.0, str(exc))
 
         # EC access is single-threaded in the tool; serialise here too.
         if not self._lock.acquire(timeout=-1 if lock_timeout is None else lock_timeout):
@@ -432,17 +448,7 @@ class FrameworkTool:
         pipe, which works even when it runs as root under pkexec) and then
         terminating it as a fallback.
         """
-        args = [str(a) for a in args]
-        blocked = forbidden_flag(args)
-        if blocked:
-            raise PermissionError(f"{blocked} is blocked by this application.")
-        if not self.path:
-            self.locate()
-        if not self.path:
-            raise FileNotFoundError("framework_tool was not found.")
-        full = self._command(args, use_driver=True, privileged=True)
-        if isinstance(full, str):
-            raise PermissionError(full)
+        _, full = self._prepare(args, use_driver=True, privileged=True)
         extra = {} if IS_WINDOWS else {"start_new_session": True}
         return subprocess.Popen(
             full,
