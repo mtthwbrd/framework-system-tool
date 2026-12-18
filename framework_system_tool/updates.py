@@ -6,28 +6,21 @@ release API. BIOS cannot: Framework publish those on knowledge base pages with
 no machine-readable index, so this reports the installed version and links to
 the right page rather than pretending to know what is current.
 
-Network access is opt-in and never blocks the UI.
+Network access is opt-in (github.py refuses otherwise) and blocks, so the
+Report page runs it with Application.run_background.
 """
 
 from __future__ import annotations
 
-import json
-import logging
 import re
-import threading
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 
-log = logging.getLogger(__name__)
+from . import github
 
-RELEASES_API = "https://api.github.com/repos/FrameworkComputer/framework-system/releases/latest"
-RELEASES_PAGE = "https://github.com/FrameworkComputer/framework-system/releases"
+TOOL_REPO = "FrameworkComputer/framework-system"
+RELEASES_PAGE = f"https://github.com/{TOOL_REPO}/releases"
 BIOS_GUIDE = "https://knowledgebase.frame.work/bios-and-driver-releases-r1XmdaKAke"
-
-USER_AGENT = "framework-system-tool (https://mtthwbrd.com)"
-TIMEOUT = 8.0
 
 _VERSION = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
 
@@ -66,43 +59,14 @@ class ToolRelease:
     error: str = ""
 
 
-def fetch_latest_tool_release() -> ToolRelease:
-    request = urllib.request.Request(
-        RELEASES_API,
-        headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
-    )
+def fetch_latest_tool_release(fetch: Callable[[str], object] = github.fetch_json) -> ToolRelease:
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        # An unauthenticated client gets 60 requests an hour from one address.
-        if exc.code == 403:
-            return ToolRelease(error="GitHub rate limit reached. Try again later.")
-        return ToolRelease(error=f"GitHub returned {exc.code}.")
-    except (urllib.error.URLError, TimeoutError) as exc:
-        return ToolRelease(error=f"Could not reach GitHub: {exc.reason if hasattr(exc, 'reason') else exc}")
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        return ToolRelease(error=f"Unexpected response: {exc}")
-
+        payload = github.latest_release(TOOL_REPO, fetch)
+    except github.GitHubError as exc:
+        return ToolRelease(error=str(exc))
     return ToolRelease(
         tag=str(payload.get("tag_name") or ""),
         name=str(payload.get("name") or ""),
         url=str(payload.get("html_url") or RELEASES_PAGE),
         published=str(payload.get("published_at") or "")[:10],
     )
-
-
-def check_async(callback: Callable[[ToolRelease], None]) -> None:
-    """Run the check off the UI thread. The callback receives the result.
-
-    The caller is responsible for marshalling back onto the Tk thread.
-    """
-
-    def worker() -> None:
-        try:
-            callback(fetch_latest_tool_release())
-        except Exception as exc:  # noqa: BLE001 - a failed check must not crash anything
-            log.debug("Update check failed: %s", exc)
-            callback(ToolRelease(error=str(exc)))
-
-    threading.Thread(target=worker, name="update-check", daemon=True).start()

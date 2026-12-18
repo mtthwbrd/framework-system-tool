@@ -1,6 +1,7 @@
 """Updating Framework System Tool itself from its GitHub releases.
 
-Separate from updates.py, which checks framework_tool's releases.
+Separate from updates.py, which checks framework_tool's releases. Both go
+through github.py, which refuses unless network use is allowed.
 
 What is offered: the latest release, if its tag is vX.Y.Z (or VX.Y.Z) and
 newer than this build. Drafts, prereleases and anything else are ignored.
@@ -31,7 +32,6 @@ thread with Application.run_background.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import re
@@ -39,24 +39,20 @@ import stat
 import subprocess
 import sys
 import time
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import __version__
+from . import __version__, github
 from .config import app_data_dir
 
 log = logging.getLogger(__name__)
 
 REPO = "mtthwbrd/framework-system-tool"
-LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 # Assets are only fetched from this repository's own release downloads, over https.
 ASSET_PREFIX = f"https://github.com/{REPO}/releases/download/"
 SUMS = "SHA256SUMS"
-USER_AGENT = "framework-system-tool"
-TIMEOUT = 10.0
 CHECK_EVERY = 24 * 3600
 LINUX_HOW = "To update, run git pull in your checkout, then packaging/linux/install.sh."
 
@@ -172,32 +168,16 @@ def why_not_install(
 # --- network ---------------------------------------------------------------------
 
 
-def _open(url: str, accept: str = "application/octet-stream"):
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
-    return urllib.request.urlopen(request, timeout=TIMEOUT)  # noqa: S310 - fixed https or test file URLs
-
-
-def fetch_json(url: str) -> object:
-    with _open(url, "application/vnd.github+json") as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
 def check(
-    fetch: Callable[[str], object] = fetch_json,
+    fetch: Callable[[str], object] = github.fetch_json,
     current: str = __version__,
     system: str = sys.platform,
 ) -> Found | None:
     """The newer release on offer, or None if up to date. Raises UpdateError."""
     try:
-        release = fetch(LATEST_URL)
-    except Exception as exc:  # noqa: BLE001 - any failure is "could not check"
-        log.info("Update check failed: %s", exc)
-        code = getattr(exc, "code", None)
-        if code == 404:
-            raise UpdateError("No published release was found on GitHub.") from exc
-        if code == 403:
-            raise UpdateError("GitHub rate limit reached. Try again later.") from exc
-        raise UpdateError("Could not reach GitHub.") from exc
+        release = github.latest_release(REPO, fetch)
+    except github.GitHubError as exc:
+        raise UpdateError(str(exc)) from exc
     found = pick(release, system)
     return found if found and is_newer(found.version, current) else None
 
@@ -211,7 +191,7 @@ def download(url: str, dest: Path, sha256: str, size: int = 0) -> Path:
     digest = hashlib.sha256()
     written = 0
     try:
-        with _open(url) as response, part.open("wb") as fh:
+        with github.open_url(url) as response, part.open("wb") as fh:
             while chunk := response.read(1 << 16):
                 digest.update(chunk)
                 fh.write(chunk)
@@ -232,7 +212,7 @@ def fetch_installer(found: Found, folder: Path | None = None) -> Path:
     if not found.installable:
         raise UpdateError("This release cannot be installed automatically.")
     try:
-        with _open(found.sums_url) as response:
+        with github.open_url(found.sums_url) as response:
             sums = parse_sums(response.read().decode("utf-8", "replace"))
     except Exception as exc:  # noqa: BLE001
         raise UpdateError("Could not fetch the release checksums.") from exc

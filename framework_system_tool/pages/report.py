@@ -162,11 +162,12 @@ class ReportPage(Page):
 
         self.app.check_app_update(done=app_done)
 
-        def on_result(release: updates.ToolRelease) -> None:
-            # Called on the network thread, so hop back to the UI thread.
-            self.app.post_to_ui(lambda: self._show_release(release))
+        def tool_done(release: object) -> None:
+            if not isinstance(release, updates.ToolRelease):
+                release = updates.ToolRelease(error="The update check failed.")
+            self._show_release(release)
 
-        updates.check_async(on_result)
+        self.app.run_background(updates.fetch_latest_tool_release, tool_done)
 
     def _sync_check_button(self) -> None:
         busy = self._app_checking or self._tool_checking or self._app_busy
