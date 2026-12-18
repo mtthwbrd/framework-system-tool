@@ -3,10 +3,11 @@
 Read this at the start of each session. Tick items as they land on main.
 Stop at the end of each phase for Matt to check.
 
-Working rules: one branch per change; ruff and all six test suites before
-pushing (GUI suites on the desktop); merge only with CI green on both
-platforms. Real output that breaks a parser goes to `tests/real_output/`,
-into the mock and a failing test, then gets fixed. No EC writes (anything
+Working rules: one branch per change; ruff and all seven test suites
+(`tests/run_all.py`) before pushing, on the desktop so the GUI suites run;
+merge only with CI green on both platforms. Real output that breaks a
+parser goes to `tests/real_output/`, into the mock and a failing test, then
+gets fixed. No EC writes (anything
 with a value) without asking. No change to `fancurve.py` without a failing
 test first, and the fan curve never runs unattended.
 
@@ -26,20 +27,23 @@ test first, and the fan curve never runs unattended.
 Inserted ahead of phase 2 on 18 Dec. Three-pass review (code-review,
 simplify, security-review) of the whole repo; IDs refer to that report.
 
-- [ ] Self-update from GitHub releases, modelled on Fiona's (PR #5)
-- [ ] Review fixes on the updater: S1 installer staged admin-only and
+- [x] Self-update from GitHub releases, modelled on Fiona's (PR #5)
+- [x] Review fixes on the updater: S1 installer staged admin-only and
       re-hashed before launch, S2 no link following, B1 close from the UI
       pump, U1 to U6, https-only asset URLs (PR #5)
-- [ ] S3 Linux wrapper allow-list (PR #6; verify on Fedora in phase 4)
-- [ ] C1 remove dead code (not fancurve.py)
-- [ ] C2 one source of truth: IS_WINDOWS, _no_window_kwargs, settings
-      defaults, window title
-- [ ] C3 one GitHub client for updates.py and selfupdate.py
-- [ ] C4 shared run()/stream() preamble; move the .py mock case to discovery
-- [ ] C5 CI: no duplicate Windows tests, cancel superseded runs, pip cache,
-      tests/run_all.py
-- [ ] C6 less EC traffic: --versions once on Firmware, ports every 60 s
-- [ ] C7 docs, and revise CLAUDE.md
+- [x] S3 Linux wrapper allow-list (PR #6; verify on Fedora in phase 4)
+- [x] C1 remove dead code, not fancurve.py (PR #8)
+- [x] C2 one source of truth: IS_WINDOWS, _no_window_kwargs, settings
+      defaults, window title (PR #9)
+- [x] C3 one GitHub client for updates.py and selfupdate.py, which also
+      enforces the network opt-in (PR #10)
+- [x] C4 shared run()/stream() preamble; move the .py mock case to
+      discovery (PR #11)
+- [x] C5 CI: no duplicate Windows tests, cancel superseded runs, pip cache,
+      tests/run_all.py (PR #12)
+- [x] C6 less EC traffic: --versions once on Firmware, ports every 60 s
+      (PR #13)
+- [x] C7 docs, and revise CLAUDE.md (PR #14)
 - [ ] Bump to 2.3.0
 - [ ] P1 public repo from rewritten history (commit emails); Matt makes it
       public and publishes the release
