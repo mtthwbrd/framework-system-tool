@@ -185,6 +185,39 @@ check("install_update closes through _on_close",
 app._on_close = _real_close; app.pending_installer = None
 cfg.set("allow_network", False); cfg.set("check_app_updates", False)
 
+# --- EC traffic: firmware read once, ports at most once a minute, F5 forces ---
+def _record_submits(page):
+    seen = []
+    real = page.submit
+    page.submit = lambda key, *a, **k: seen.append(key) or real(key, *a, **k)
+    return seen
+
+app.show("FirmwarePage"); settle(1)
+fw = app._current
+fw_seen = _record_submits(fw)
+app._tick_slow(); app._tick_slow(); settle(0.5)
+check("firmware not re-read on slow ticks", "firmware:versions" not in fw_seen, fw_seen)
+app.refresh_now(); settle(0.5)
+check("F5 re-reads firmware", fw_seen.count("firmware:versions") == 1, fw_seen)
+app.show("PortsPage"); settle(1)
+ports = app._current
+ports_seen = _record_submits(ports)
+app._tick_slow(); settle(0.5)
+check("ports not re-read within a minute", not ports_seen, ports_seen)
+ports._slow_at -= 61
+app._tick_slow(); settle(0.5)
+check("ports re-read after a minute", any(k.startswith("ports:") for k in ports_seen), ports_seen)
+app.show("PowerPage"); settle(1)
+power_seen = _record_submits(app._current)
+app._tick_slow(); settle(0.5)
+check("other pages still refresh every slow tick", bool(power_seen), power_seen)
+app.show("FirmwarePage"); settle(0.5)
+check("returning to firmware does not re-read it", fw_seen.count("firmware:versions") == 1, fw_seen)
+from framework_system_tool.fwtool import Result as _Result  # noqa: E402
+fw._on_versions(_Result(("--versions",), 1, "", "", 0.1, "Timed out after 45s."))
+app._tick_slow(); settle(0.5)
+check("a failed firmware read is retried on the next tick", fw_seen.count("firmware:versions") == 2, fw_seen)
+
 # --- closing with the curve in control restores the fans, even with slow work queued ---
 # The live-app race: a duty landed, slow work sat in the queue, and the old
 # close path discarded the queued restore. Drive the real app and check what

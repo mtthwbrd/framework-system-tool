@@ -502,7 +502,7 @@ class Application(tk.Tk):
         interval = int(self.settings.get("slow_interval"))
         if interval > 0 and self._current is not None:
             try:
-                self._current.refresh_slow()
+                self._current.tick_slow()
             except Exception:  # noqa: BLE001
                 log.exception("refresh_slow failed on %s", type(self._current).__name__)
 
@@ -607,7 +607,7 @@ class Application(tk.Tk):
         if self._current is None:
             return
         self._current.refresh_fast()
-        self._current.refresh_slow()
+        self._current.tick_slow(force=True)
         self.set_status(f"Refreshed at {time.strftime('%H:%M:%S')}")
 
     # -- worker pump
