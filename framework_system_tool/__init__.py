@@ -8,6 +8,6 @@ to that board: every panel is gated on what the installed `framework_tool`
 build actually advertises in its help output.
 """
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 __app_name__ = "Framework System Tool"
 __author__ = "Matt Bird"
