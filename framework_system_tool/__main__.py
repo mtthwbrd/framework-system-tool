@@ -156,13 +156,18 @@ def main(argv: list[str] | None = None) -> int:
         log.info("Self-test %s", "passed" if errors == 0 else f"FAILED ({errors} errors)")
         return 0 if errors == 0 else 1
 
-    installer = getattr(app, "pending_installer", None)
-    if installer:
+    pending = getattr(app, "pending_installer", None)
+    if pending:
         from . import selfupdate
 
+        installer, sha256 = pending
         try:
             log.info("Starting the installer: %s", installer)
-            selfupdate.install(installer)
+            selfupdate.install(installer, sha256)
+        except selfupdate.UpdateError as exc:
+            log.error("Update not installed: %s", exc)
+            _fatal(f"The update was not installed.\n\n{exc}")
+            return 1
         except OSError:
             log.exception("Could not start the installer")
             _fatal(f"The update was downloaded but the installer would not start.\n\nRun it yourself:\n{installer}")

@@ -284,21 +284,19 @@ stay on the machine unless you export them yourself.
 
 ## Updating
 
-Once the network is allowed, the app checks for a new release of itself once a
-day at start-up, and whenever you press **Check for updates** on the Report
-page. A new version shows as a banner. Nothing is downloaded until you click.
+Press **Check for updates** on the Report page, or tick **Check GitHub for a
+new version of this application at start-up** in Settings for a check once a
+day. A new version shows as a banner. Nothing is downloaded until you click.
 
-- **Windows (installed):** **Install** downloads the installer from the
-  release and checks it against the release's `SHA256SUMS` file, deleting it
-  if the hash or size is wrong. The app then closes the normal way, so the
+- **Windows (installed):** **Install** downloads the installer from this
+  repository's release into the install folder, where only administrators can
+  write, and checks it against the release's `SHA256SUMS` file, deleting it
+  if the hash or size is wrong. It is checked again just before it runs. The app then closes the normal way, so the
   fan curve hands back automatic control and settings and history are saved.
   The installer then runs silently and starts the app again.
 - **Linux:** the app says what is new. Update with `git pull` in your
   checkout, then `packaging/linux/install.sh`.
 - **From source:** `git pull`.
-
-To stop the daily check, set `check_app_updates` to `false` in the config
-file.
 
 BIOS versions are not checked automatically. Framework publish those on
 knowledge base pages with no machine-readable index, so the app shows what you

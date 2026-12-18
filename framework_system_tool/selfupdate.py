@@ -6,9 +6,17 @@ What is offered: the latest release, if its tag is vX.Y.Z (or VX.Y.Z) and
 newer than this build. Drafts, prereleases and anything else are ignored.
 
 What can install itself: only the installed Windows build. The release must
-carry the Setup exe and a SHA256SUMS file that lists it, and the download must
-match that hash and the size GitHub reports, or it is deleted. Nothing is
-downloaded until the user clicks. The installer runs silently once the app has
+carry the Setup exe and a SHA256SUMS file that lists it, both served from this
+repository's release downloads, and the download must match that hash and the
+size GitHub reports, or it is deleted. Nothing is downloaded until the user
+clicks.
+
+The app runs elevated, so the installer is staged where only administrators
+can write (an updates folder in the install directory under Program Files)
+and hashed again just before it is launched. Staged in %APPDATA%, any
+unelevated program running as the user could swap it after the check and have
+it run as administrator. For the same reason clear_downloads() never follows a
+link or junction. The installer runs silently once the app has
 closed through its normal exit path (see Application.install_update), so the
 fan curve's restore and the settings save happen first. installer.iss starts
 the app again after a silent install.
@@ -25,7 +33,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -42,6 +52,8 @@ log = logging.getLogger(__name__)
 REPO = "mtthwbrd/framework-system-tool"
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+# Assets are only fetched from this repository's own release downloads, over https.
+ASSET_PREFIX = f"https://github.com/{REPO}/releases/download/"
 SUMS = "SHA256SUMS"
 USER_AGENT = "framework-system-tool"
 TIMEOUT = 10.0
@@ -65,6 +77,8 @@ class Found:
     asset_url: str = ""
     size: int = 0
     sums_url: str = ""
+    # Filled in by fetch_installer() from SHA256SUMS, checked again by install().
+    sha256: str = ""
 
     @property
     def label(self) -> str:
@@ -123,10 +137,13 @@ def pick(release: object, system: str = sys.platform) -> Found | None:
     }
     name = asset_name(version, system)
     if name and name in assets and SUMS in assets:
-        found.asset_name = name
-        found.asset_url = str(assets[name].get("browser_download_url") or "")
-        found.size = int(assets[name].get("size") or 0)
-        found.sums_url = str(assets[SUMS].get("browser_download_url") or "")
+        asset_url = str(assets[name].get("browser_download_url") or "")
+        sums_url = str(assets[SUMS].get("browser_download_url") or "")
+        if asset_url.startswith(ASSET_PREFIX) and sums_url.startswith(ASSET_PREFIX):
+            found.asset_name = name
+            found.asset_url = asset_url
+            found.size = int(assets[name].get("size") or 0)
+            found.sums_url = sums_url
     return found
 
 
@@ -188,6 +205,8 @@ def check(
 def download(url: str, dest: Path, sha256: str, size: int = 0) -> Path:
     """Stream url to dest, hashing as it goes. On any mismatch nothing is left behind."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if _is_link(dest.parent):
+        raise UpdateError("The download folder is a link, so nothing was downloaded.")
     part = dest.with_name(dest.name + ".part")
     digest = hashlib.sha256()
     written = 0
@@ -220,19 +239,43 @@ def fetch_installer(found: Found, folder: Path | None = None) -> Path:
     want = sums.get(found.asset_name)
     if not want:
         raise UpdateError("The release checksums do not list the installer, so it was not downloaded.")
-    return download(found.asset_url, (folder or updates_dir()) / found.asset_name, want, found.size)
+    path = download(found.asset_url, (folder or updates_dir()) / found.asset_name, want, found.size)
+    found.sha256 = want
+    return path
 
 
-def updates_dir() -> Path:
+def updates_dir(
+    frozen: bool | None = None, system: str = sys.platform, executable: Path | None = None
+) -> Path:
+    """Where downloads are staged. Admin-only for the installed Windows build; see the module docstring."""
+    frozen = getattr(sys, "frozen", False) if frozen is None else frozen
+    if frozen and system == "win32":
+        return Path(executable or sys.executable).parent / "updates"
     return app_data_dir() / "updates"
 
 
+def _is_link(path: Path) -> bool:
+    """A symlink or, on Windows, any reparse point such as a junction."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & reparse)
+
+
 def clear_downloads(folder: Path | None = None) -> None:
-    """Remove installers left from an update that has been installed or abandoned."""
+    """Remove installers left from an update that has been installed or abandoned.
+
+    Never follows a link: the elevated app would otherwise delete files
+    wherever an unelevated program pointed the folder.
+    """
     folder = folder or updates_dir()
-    if not folder.is_dir():
+    if _is_link(folder) or not folder.is_dir():
         return
     for item in folder.iterdir():
+        if _is_link(item) or not item.is_file():
+            continue
         try:
             item.unlink()
         except OSError:
@@ -250,10 +293,28 @@ def _detached(args: list[str]) -> None:
     subprocess.Popen(args, creationflags=flags, close_fds=True)
 
 
-def install(path: Path, launch: Callable[[list[str]], None] = _detached) -> None:
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(1 << 16):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def install(path: Path, sha256: str, launch: Callable[[list[str]], None] = _detached) -> None:
     """Run the downloaded installer silently. Call only once the app has closed.
 
-    The app already runs elevated (uac_admin), so the installer inherits that
-    and does not prompt. Inno keeps the user's earlier task choices on upgrade.
+    Hashed again first: the file was verified before the user confirmed and
+    the app closed. The app runs elevated (uac_admin), so the installer
+    inherits that and does not prompt. /RELAUNCH=1 tells installer.iss to start
+    the app again; other silent installs do not. Inno keeps the user's earlier
+    task choices on upgrade.
     """
-    launch([str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+    try:
+        ok = _sha256(path) == sha256.lower()
+    except OSError:
+        ok = False
+    if not ok:
+        path.unlink(missing_ok=True)
+        raise UpdateError("The installer changed after it was checked, so it was deleted.")
+    launch([str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"])

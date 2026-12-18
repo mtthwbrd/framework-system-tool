@@ -78,8 +78,8 @@ class Application(tk.Tk):
         self.last_versions = None
         # The newer release of this application, once a check has found one.
         self.app_update: selfupdate.Found | None = None
-        # Set by install_update(); __main__ runs it after the window has closed.
-        self.pending_installer: Path | None = None
+        # (path, sha256) set by install_update(); __main__ runs it after the window has closed.
+        self.pending_installer: tuple[Path, str] | None = None
         self._startup_update_checked = False
 
         self.fan_curve = FanCurveController(
@@ -438,8 +438,11 @@ class Application(tk.Tk):
 
         threading.Thread(target=worker, name="reprobe", daemon=True).start()
 
-    def show_banner(self, message: str) -> None:
+    def show_banner(self, message: str, action: tuple[str, str] = ("Open settings", "SettingsPage")) -> None:
+        """Show a notice. action is the button's (label, page key)."""
+        label, page = action
         self.banner_label.configure(text=message)
+        self.banner_action.configure(text=label, command=lambda: self.show(page))
         self.banner.grid(row=1, column=0, columnspan=2, sticky="ew")
 
     def hide_banner(self) -> None:
@@ -641,6 +644,10 @@ class Application(tk.Tk):
                 callback()
             except Exception:  # noqa: BLE001 - never let one callback stop the pump
                 log.exception("UI callback failed")
+            if not self._alive:
+                # That callback closed the app (installing an update does);
+                # every widget below is gone.
+                return
 
         self.queue.drain()
         busy = self.queue.busy()
@@ -793,26 +800,30 @@ class Application(tk.Tk):
         def finished(outcome: object) -> None:
             found, error = outcome if isinstance(outcome, tuple) else (None, "The update check failed.")
             if error is None:
-                self.settings.set("last_app_update_check", int(time.time()))
-                self.settings.save()
                 self.app_update = found
+                # A release seen before CI has attached its files would offer
+                # nothing to install here. Don't spend the day's check on it.
+                waiting = found is not None and not found.installable and selfupdate.why_not_install() is None
+                if not waiting:
+                    self.settings.set("last_app_update_check", int(time.time()))
+                    self.settings.save()
             if announce and found and not self.banner.winfo_ismapped():
                 self.show_banner(
-                    f"Framework System Tool {found.label} is available. "
-                    "Open the Report page to see what is new and update."
+                    f"Framework System Tool {found.label} is available.",
+                    action=("Open Report", "ReportPage"),
                 )
             if done:
                 done(found, error)
 
         self.run_background(work, finished)
 
-    def install_update(self, path: Path) -> None:
+    def install_update(self, path: Path, sha256: str) -> None:
         """Close through the normal exit, then __main__ starts the installer.
 
         Closing first means the fan curve restores automatic control and the
         settings and history are saved before any file is replaced.
         """
-        self.pending_installer = path
+        self.pending_installer = (path, sha256)
         self._on_close()
 
     # -- shutdown

@@ -84,16 +84,24 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 Filename: "{app}\{#AppExeName}"; \
   Description: "Launch {#AppName}"; \
   Flags: nowait postinstall skipifsilent runascurrentuser
-; The in-app updater installs silently after the app has closed: start it
-; again afterwards. A silent install run by hand gets the same.
-Filename: "{app}\{#AppExeName}"; Flags: nowait runascurrentuser; Check: WizardSilent
+; The in-app updater installs silently after the app has closed and passes
+; /RELAUNCH=1: start the app again. Other silent installs (winget, scripts)
+; do not get an elevated window popping up.
+Filename: "{app}\{#AppExeName}"; Flags: nowait runascurrentuser; Check: ShouldRelaunch
 
 [UninstallDelete]
 ; Settings, logs and recorded history live in %APPDATA%\FrameworkSystemTool
 ; and are deliberately left in place, so a reinstall keeps them.
 Type: filesandordirs; Name: "{app}\_internal\__pycache__"
+; Installers staged by the in-app updater.
+Type: filesandordirs; Name: "{app}\updates"
 
 [Code]
+function ShouldRelaunch(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
 function FindInWingetPackages(): Boolean;
 var
   FindRec: TFindRec;

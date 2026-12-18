@@ -126,25 +126,47 @@ _real = (SU.check, SU.fetch_installer, SU.why_not_install, _mb.askokcancel, app.
 UP.check_async = lambda cb: cb(UP.ToolRelease(error="offline in tests"))
 SU.check = lambda: _found
 SU.why_not_install = lambda: None
+check("start-up check is off by default", cfg.get("check_app_updates") is False)
 cfg.set("allow_network", True); cfg.set("last_app_update_check", 0)
 app.hide_banner()
+app._startup_update_check(); settle(1.0)
+check("no start-up check until opted in", app.app_update is None and cfg.get("last_app_update_check") == 0)
+cfg.set("check_app_updates", True)
 app._startup_update_check(); settle(1.5)
 check("startup check found the update", app.app_update is _found)
 check("startup check shows a banner", "9.9.9" in app.banner_label.cget("text") and app.banner.winfo_ismapped())
+check("update banner button opens Report", app.banner_action.cget("text") == "Open Report")
+app.banner_action.invoke(); settle(0.5)
+check("banner button went to Report", app._current is rp)
 check("startup check is remembered", cfg.get("last_app_update_check") > 0)
 app.app_update = None
 app._startup_update_check(); settle(1.0)
 check("no second check the same day", app.app_update is None)
 app.hide_banner()
+app.show_banner("plain notice")
+check("other banners keep Open settings", app.banner_action.cget("text") == "Open settings")
+app.hide_banner()
+# A release seen before its files are attached must not use up the day's check.
+_bare = SU.Found(version=(9, 9, 9), tag="v9.9.9", page_url="https://example.invalid/v9.9.9")
+SU.check = lambda: _bare
+cfg.set("last_app_update_check", 0)
+app._startup_update_check(); settle(1.5)
+check("an uninstallable release is re-checked later", cfg.get("last_app_update_check") == 0)
+app.hide_banner()
+SU.check = lambda: _found
 rp._check_updates(); settle(1.5)
 check("report offers the install", rp.install_button.winfo_ismapped()
       and "9.9.9" in rp.install_button.cget("text"))
 _installed = []
-SU.fetch_installer = lambda found: Path("C:/fake/setup.exe")
+def _fake_fetch(found):
+    found.sha256 = "ab" * 32
+    return Path("C:/fake/setup.exe")
+SU.fetch_installer = _fake_fetch
 _mb.askokcancel = lambda *a, **k: True
-app.install_update = _installed.append
+app.install_update = lambda path, sha: _installed.append((path, sha))
 rp._install_update(); settle(1.0)
-check("install hands the verified file to the app", _installed == [Path("C:/fake/setup.exe")], _installed)
+check("install hands the verified file and hash to the app",
+      _installed == [(Path("C:/fake/setup.exe"), "ab" * 32)], _installed)
 SU.fetch_installer = lambda found: (_ for _ in ()).throw(SU.UpdateError("bad checksum"))
 rp._install_update(); settle(1.0)
 check("a failed download is explained", "bad checksum" in rp.app_status.cget("text"))
@@ -152,10 +174,11 @@ SU.check, SU.fetch_installer, SU.why_not_install, _mb.askokcancel, app.install_u
 _closed = []
 _real_close = app._on_close
 app._on_close = lambda: _closed.append(True)
-app.install_update(Path("C:/fake/setup.exe"))
-check("install_update closes through _on_close", _closed == [True] and app.pending_installer == Path("C:/fake/setup.exe"))
+app.install_update(Path("C:/fake/setup.exe"), "ab" * 32)
+check("install_update closes through _on_close",
+      _closed == [True] and app.pending_installer == (Path("C:/fake/setup.exe"), "ab" * 32))
 app._on_close = _real_close; app.pending_installer = None
-cfg.set("allow_network", False)
+cfg.set("allow_network", False); cfg.set("check_app_updates", False)
 
 # --- closing with the curve in control restores the fans, even with slow work queued ---
 # The live-app race: a duty landed, slow work sat in the queue, and the old

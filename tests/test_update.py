@@ -28,7 +28,8 @@ def _release(tag="v2.3.0", assets=(EXE, "SHA256SUMS"), **extra):
         "draft": False,
         "prerelease": False,
         "assets": [
-            {"name": n, "browser_download_url": f"https://example.invalid/{n}", "size": 1234}
+            {"name": n, "browser_download_url": f"https://github.com/{su.REPO}/releases/download/{tag}/{n}",
+             "size": 1234}
             for n in assets
         ],
     }
@@ -96,6 +97,17 @@ def test_pick_without_checksums_is_offered_but_not_installable():
 def test_pick_linux_is_offered_but_not_installable():
     found = su.pick(_release(), "linux")
     assert found and not found.installable and found.page_url.endswith("v2.3.0")
+
+
+def test_assets_from_elsewhere_are_not_installable():
+    rel = _release()
+    for asset in rel["assets"]:
+        asset["browser_download_url"] = "http://evil.example/" + asset["name"]
+    found = su.pick(rel, "win32")
+    assert found and not found.installable
+    rel = _release()
+    rel["assets"][0]["browser_download_url"] = "https://github.com/someone-else/repo/releases/download/v2.3.0/" + EXE
+    assert not su.pick(rel, "win32").installable
 
 
 def test_releases_never_offered():
@@ -206,6 +218,44 @@ def test_fetch_installer_refuses_file_missing_from_sums():
     raise AssertionError("an unlisted file was accepted")
 
 
+def _link_dir(link: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))  # no admin needed, unlike a symlink
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_clear_downloads_does_not_follow_a_linked_folder():
+    root = Path(tempfile.mkdtemp())
+    victim = root / "victim"
+    victim.mkdir()
+    (victim / "important.dat").write_bytes(b"keep")
+    _link_dir(root / "updates", victim)
+    su.clear_downloads(root / "updates")
+    assert (victim / "important.dat").exists()
+
+
+def test_clear_downloads_skips_linked_entries():
+    root = Path(tempfile.mkdtemp())
+    victim = root / "victim"
+    victim.mkdir()
+    (victim / "important.dat").write_bytes(b"keep")
+    d = root / "updates"
+    d.mkdir()
+    _link_dir(d / "inner", victim)
+    su.clear_downloads(d)
+    assert (victim / "important.dat").exists()
+
+
+def test_installed_windows_build_downloads_into_the_install_folder():
+    exe = Path("C:/Program Files/Framework System Tool/FrameworkSystemTool.exe")
+    assert su.updates_dir(frozen=True, system="win32", executable=exe) == exe.parent / "updates"
+    # From source nothing installs, so the user's data folder is fine.
+    from framework_system_tool.config import app_data_dir
+    assert su.updates_dir(frozen=False, system="win32", executable=exe) == app_data_dir() / "updates"
+
+
 def test_clear_downloads():
     d = Path(tempfile.mkdtemp()) / "updates"
     d.mkdir()
@@ -239,21 +289,42 @@ def test_dev_build_cannot_install():
     assert su.why_not_install(frozen=True, system="win32", version="0.0.0-dev")
 
 
+def _file(payload: bytes) -> tuple[Path, str]:
+    path = Path(tempfile.mkdtemp()) / EXE
+    path.write_bytes(payload)
+    return path, hashlib.sha256(payload).hexdigest()
+
+
 def test_install_runs_installer_silently_and_detached():
+    path, digest = _file(b"genuine")
     launched = []
-    su.install(Path("C:/x/" + EXE), launch=launched.append)
+    su.install(path, digest, launch=launched.append)
     (args,) = launched
-    assert args[0].endswith(EXE)
-    for flag in ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"):
+    assert args[0] == str(path)
+    for flag in ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"):
         assert flag in args, args
+
+
+def test_install_rehashes_before_launch():
+    path, digest = _file(b"genuine")
+    path.write_bytes(b"swapped after the check")
+    launched = []
+    try:
+        su.install(path, digest, launch=launched.append)
+    except su.UpdateError:
+        assert launched == [] and not path.exists()
+        return
+    raise AssertionError("a swapped installer was launched")
 
 
 # --- packaging pieces the updater relies on -------------------------------------
 
 
-def test_installer_restarts_app_after_silent_install():
+def test_installer_restarts_app_only_for_the_updater():
     iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
-    assert "Check: WizardSilent" in iss
+    assert "Check: ShouldRelaunch" in iss
+    assert "{param:RELAUNCH|0}" in iss  # only the updater's own silent install restarts the app
+    assert '{app}\\updates' in iss  # uninstall removes leftover downloads
 
 
 def test_release_publishes_checksums():
