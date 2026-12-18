@@ -10,11 +10,12 @@ import json
 import logging
 import logging.handlers
 import os
-import platform
 import sys
 import threading
 from pathlib import Path
 from typing import Any
+
+from .compat import IS_WINDOWS
 
 APP_DIR_NAME = "FrameworkSystemTool"
 CONFIG_FILENAME = "config.json"
@@ -60,7 +61,7 @@ DEFAULTS: dict[str, Any] = {
 
 
 def app_data_dir() -> Path:
-    if platform.system() == "Windows":
+    if IS_WINDOWS:
         base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
         return Path(base) / APP_DIR_NAME
     xdg = os.environ.get("XDG_CONFIG_HOME")

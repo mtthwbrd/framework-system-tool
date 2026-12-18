@@ -7,10 +7,10 @@ clay reserved for one thing at a time.
 
 from __future__ import annotations
 
-import platform
 from dataclasses import dataclass
 from tkinter import ttk
 
+from .compat import IS_WINDOWS
 from .hidpi import px
 
 
@@ -36,8 +36,8 @@ class Palette:
     mono: str
 
 
-_FONT = "Segoe UI" if platform.system() == "Windows" else "DejaVu Sans"
-_MONO = "Cascadia Mono" if platform.system() == "Windows" else "DejaVu Sans Mono"
+_FONT = "Segoe UI" if IS_WINDOWS else "DejaVu Sans"
+_MONO = "Cascadia Mono" if IS_WINDOWS else "DejaVu Sans Mono"
 
 THEMES: dict[str, Palette] = {
     "framework-light": Palette(

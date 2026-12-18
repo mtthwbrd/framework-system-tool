@@ -11,7 +11,6 @@ import ctypes
 import itertools
 import logging
 import os
-import platform
 import queue
 import shutil
 import subprocess
@@ -22,12 +21,12 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .compat import IS_WINDOWS, no_window_kwargs
 from .config import Config, bundle_dir
 from .parsers import parse_help_flags
 
 log = logging.getLogger(__name__)
 
-IS_WINDOWS = platform.system() == "Windows"
 TOOL_NAMES = ("framework_tool.exe",) if IS_WINDOWS else ("framework_tool", "framework-tool")
 
 # Installed by packaging/linux/install.sh alongside a polkit policy, so only
@@ -244,18 +243,6 @@ class Result:
         return self.stdout if self.stdout.strip() else self.stderr
 
 
-def _no_window_kwargs() -> dict:
-    """Stop a console window flashing on every call under a windowed build."""
-    if not IS_WINDOWS:
-        return {}
-    startupinfo = subprocess.STARTUPINFO()
-    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startupinfo.wShowWindow = subprocess.SW_HIDE
-    return {
-        "startupinfo": startupinfo,
-        "creationflags": subprocess.CREATE_NO_WINDOW,
-    }
-
 
 # pkexec exit codes: 126 means the user dismissed or failed authentication,
 # 127 means not authorised (or the wrapper was missing).
@@ -277,7 +264,7 @@ class FrameworkTool:
     # -- setup
 
     def locate(self) -> Path | None:
-        self.path = discover(self.config.get("tool_path", ""))
+        self.path = discover(self.config.get("tool_path"))
         return self.path
 
     def probe(self) -> None:
@@ -305,7 +292,7 @@ class FrameworkTool:
         self.version = version_result.text.strip().splitlines()[0] if version_result.text.strip() else ""
 
     def _check_privilege_setup(self) -> str:
-        if IS_WINDOWS or self.config.get("privilege_helper", "") != "pkexec":
+        if IS_WINDOWS or self.config.get("privilege_helper") != "pkexec":
             return ""
         if not Path(PRIVILEGED_WRAPPER).is_file():
             return (
@@ -334,7 +321,7 @@ class FrameworkTool:
         # leave root-owned files in the user's config directory. Instead only
         # this call is escalated, through a fixed wrapper covered by a polkit
         # policy.
-        helper = self.config.get("privilege_helper", "") if privileged else ""
+        helper = self.config.get("privilege_helper") if privileged else ""
         if helper and not IS_WINDOWS and not is_elevated():
             if helper == "pkexec":
                 if not Path(PRIVILEGED_WRAPPER).is_file():
@@ -357,7 +344,7 @@ class FrameworkTool:
         else:
             full = [str(self.path)]
 
-        driver = self.config.get("driver", "")
+        driver = self.config.get("driver")
         if use_driver and driver and self.supports("driver"):
             full += ["--driver", driver]
         return full + args
@@ -405,7 +392,7 @@ class FrameworkTool:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                **_no_window_kwargs(),
+                **no_window_kwargs(),
             )
         except OSError as exc:
             return Result(tuple(args), -1, "", "", time.perf_counter() - started, str(exc))
@@ -465,7 +452,7 @@ class FrameworkTool:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
-            **_no_window_kwargs(),
+            **no_window_kwargs(),
             **extra,
         )
 

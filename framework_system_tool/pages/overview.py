@@ -8,6 +8,7 @@ import psutil
 
 from .. import history as H
 from .. import sysinfo
+from ..compat import IS_WINDOWS
 from ..fwtool import Result
 from ..parsers import parse_charge_limit, parse_power, parse_thermal, parse_versions
 from ..widgets import Gauge, KeyValueGrid
@@ -83,7 +84,7 @@ class OverviewPage(Page):
         )
 
         try:
-            root = "C:\\" if sysinfo.IS_WINDOWS else "/"
+            root = "C:\\" if IS_WINDOWS else "/"
             usage = psutil.disk_usage(root)
             self.disk_gauge.set(usage.percent, f"{sysinfo.human_bytes(usage.free)} free")
         except OSError:
@@ -107,7 +108,7 @@ class OverviewPage(Page):
         self.identity_grid.set("Operating system", summary.get("Operating system"))
         self.identity_grid.set("Uptime", summary.get("Uptime"))
 
-        active = self.app.settings.get("active_profile", "")
+        active = self.app.settings.get("active_profile")
         self.profile_grid.set(
             "Last applied",
             active or "None yet. Set one up on the Profiles page.",

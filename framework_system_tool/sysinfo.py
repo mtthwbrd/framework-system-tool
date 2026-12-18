@@ -21,19 +21,12 @@ from pathlib import Path
 
 import psutil
 
+from .compat import IS_WINDOWS, no_window_kwargs
+
 log = logging.getLogger(__name__)
 
-IS_WINDOWS = platform.system() == "Windows"
 AF_LINK = getattr(psutil, "AF_LINK", None)
 
-
-def _no_window_kwargs() -> dict:
-    if not IS_WINDOWS:
-        return {}
-    startupinfo = subprocess.STARTUPINFO()
-    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startupinfo.wShowWindow = subprocess.SW_HIDE
-    return {"startupinfo": startupinfo, "creationflags": subprocess.CREATE_NO_WINDOW}
 
 
 def human_bytes(value: float, suffix: str = "B") -> str:
@@ -222,7 +215,7 @@ def _powershell_json(command: str, timeout: float = 12.0):
             errors="replace",
             timeout=timeout,
             check=False,
-            **_no_window_kwargs(),
+            **no_window_kwargs(),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         log.debug("PowerShell query failed: %s", exc)

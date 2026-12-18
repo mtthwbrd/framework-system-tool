@@ -69,7 +69,7 @@ class PowerPage(Page):
         controls.pack(fill="x")
 
         self._slider_active = False
-        self.limit_var = tk.IntVar(value=int(self.app.settings.get("last_charge_limit", 80)))
+        self.limit_var = tk.IntVar(value=int(self.app.settings.get("last_charge_limit")))
         self.slider = ttk.Scale(
             controls, from_=20, to=100, orient="horizontal", variable=self.limit_var,
             command=self._on_slider,
