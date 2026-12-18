@@ -277,10 +277,26 @@ when the EC itself restarts.
 
 ## Network use
 
-The only outbound request the app ever makes is the framework_tool version
-check on the Report page, to `api.github.com`. It is off until you allow it,
-and the choice is remembered. Recorded history and diagnostics stay on the
-machine unless you export them yourself.
+The app only contacts GitHub, to check for new releases of framework_tool
+and of the app itself. Nothing touches the network until you allow it on the
+Report page, and the choice is remembered. Recorded history and diagnostics
+stay on the machine unless you export them yourself.
+
+## Updating
+
+Press **Check for updates** on the Report page, or tick **Check GitHub for a
+new version of this application at start-up** in Settings for a check once a
+day. A new version shows as a banner. Nothing is downloaded until you click.
+
+- **Windows (installed):** **Install** downloads the installer from this
+  repository's release into the install folder, where only administrators can
+  write, and checks it against the release's `SHA256SUMS` file, deleting it
+  if the hash or size is wrong. It is checked again just before it runs. The app then closes the normal way, so the
+  fan curve hands back automatic control and settings and history are saved.
+  The installer then runs silently and starts the app again.
+- **Linux:** the app says what is new. Update with `git pull` in your
+  checkout, then `packaging/linux/install.sh`.
+- **From source:** `git pull`.
 
 BIOS versions are not checked automatically. Framework publish those on
 knowledge base pages with no machine-readable index, so the app shows what you

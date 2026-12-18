@@ -8,8 +8,8 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from .. import __version__, diagnostics, selfupdate, updates
 from .. import config as config_module
-from .. import diagnostics, updates
 from ..fwtool import Result
 from ..widgets import ConsoleText, KeyValueGrid
 from .base import Page
@@ -23,11 +23,11 @@ class ReportPage(Page):
         # -- versions
         version_card = self.stacked_card(
             "Versions",
-            "Checks GitHub for the latest framework_tool release",
+            "Checks GitHub for the latest releases of this application and framework_tool",
         )
         self.version_grid = KeyValueGrid(
             version_card.content,
-            ["framework_tool", "Latest release", "BIOS", "EC firmware"],
+            ["This application", "Application release", "framework_tool", "Latest release", "BIOS", "EC firmware"],
             key_width=20,
         )
         self.version_grid.pack(fill="x")
@@ -38,17 +38,24 @@ class ReportPage(Page):
             buttons, text="Check for updates", style="Accent.TButton", command=self._check_updates
         )
         self.check_button.pack(side="left")
+        self.install_button = ttk.Button(buttons, text="Install update", command=self._install_update)
+        # Packed only when there is something to install.
         ttk.Button(
-            buttons, text="Open releases", command=lambda: webbrowser.open(updates.RELEASES_PAGE)
+            buttons, text="App releases", command=lambda: webbrowser.open(selfupdate.RELEASES_PAGE)
+        ).pack(side="left", padx=(8, 0))
+        ttk.Button(
+            buttons, text="framework_tool releases", command=lambda: webbrowser.open(updates.RELEASES_PAGE)
         ).pack(side="left", padx=8)
         ttk.Button(
             buttons, text="BIOS downloads", command=lambda: webbrowser.open(updates.BIOS_GUIDE)
         ).pack(side="left")
 
+        self.app_status = ttk.Label(version_card.content, text="", style="Muted.TLabel", wraplength=580)
+        self.app_status.pack(anchor="w", pady=(12, 0))
         self.version_status = ttk.Label(
             version_card.content, text="", style="Muted.TLabel", wraplength=580
         )
-        self.version_status.pack(anchor="w", pady=(12, 0))
+        self.version_status.pack(anchor="w", pady=(6, 0))
 
         ttk.Label(
             version_card.content,
@@ -119,6 +126,9 @@ class ReportPage(Page):
         self._sections: list[diagnostics.Section] = []
 
     def refresh_slow(self) -> None:
+        self.version_grid.set("This application", __version__)
+        if self.app.app_update and not (self._app_busy or self._app_checking):
+            self._show_app_update(self.app.app_update, None)
         self.version_grid.set("framework_tool", self.app.tool.version or "Unknown")
         summary = getattr(self.app, "last_versions", None)
         if summary:
@@ -131,16 +141,26 @@ class ReportPage(Page):
         if not self.app.settings.get("allow_network", False):
             if not messagebox.askokcancel(
                 "Framework System Tool",
-                "Checking for updates contacts api.github.com. This is the only time the "
-                "application uses the network. Allow it?",
+                "Checking for updates contacts api.github.com, for new releases of "
+                "framework_tool and of this application. Nothing else uses the network. "
+                "Allow it?\n\nA daily check at start-up is a separate choice in Settings.",
                 parent=self,
             ):
                 return
             self.app.settings.set("allow_network", True)
             self.app.settings.save()
 
-        self.check_button.state(["disabled"])
+        self._app_checking = self._tool_checking = True
+        self._sync_check_button()
         self.version_status.configure(text="Contacting GitHub...")
+        self.app_status.configure(text="Checking for a newer Framework System Tool...", style="Muted.TLabel")
+
+        def app_done(found: selfupdate.Found | None, error: str | None) -> None:
+            self._app_checking = False
+            self._sync_check_button()
+            self._show_app_update(found, error)
+
+        self.app.check_app_update(done=app_done)
 
         def on_result(release: updates.ToolRelease) -> None:
             # Called on the network thread, so hop back to the UI thread.
@@ -148,8 +168,13 @@ class ReportPage(Page):
 
         updates.check_async(on_result)
 
+    def _sync_check_button(self) -> None:
+        busy = self._app_checking or self._tool_checking or self._app_busy
+        self.check_button.state(["disabled" if busy else "!disabled"])
+
     def _show_release(self, release: updates.ToolRelease) -> None:
-        self.check_button.state(["!disabled"])
+        self._tool_checking = False
+        self._sync_check_button()
         if release.error:
             self.version_grid.set("Latest release", "Unknown", style="Muted.TLabel")
             self.version_status.configure(text=release.error)
@@ -176,6 +201,76 @@ class ReportPage(Page):
         }
         text, style = messages[verdict]
         self.version_status.configure(text=text, style=style)
+
+    # -- updating this application
+
+    _app_busy = False  # downloading
+    _app_checking = False
+    _tool_checking = False
+
+    def _show_app_update(self, found: selfupdate.Found | None, error: str | None) -> None:
+        offer = bool(found) and found.installable and selfupdate.why_not_install() is None
+        if not offer:
+            self.install_button.pack_forget()
+        if error:
+            self.version_grid.set("Application release", "Unknown", style="Muted.TLabel")
+            self.app_status.configure(text=error, style="Muted.TLabel")
+            return
+        if not found:
+            self.version_grid.set("Application release", __version__)
+            self.app_status.configure(text="Framework System Tool is up to date.", style="Ok.TLabel")
+            return
+        self.version_grid.set("Application release", found.tag)
+        reason = selfupdate.why_not_install()
+        if reason is None and found.installable:
+            self.install_button.configure(text=f"Install {found.label}")
+            if not self.install_button.winfo_ismapped():
+                self.install_button.pack(side="left", padx=(8, 0), after=self.check_button)
+            text = f"Framework System Tool {found.label} is available."
+        elif reason is None:
+            text = (
+                f"Framework System Tool {found.label} is available, but the release has no checksums "
+                f"to verify it against. Download it from {found.page_url}"
+            )
+        else:
+            text = f"Framework System Tool {found.label} is available. {reason}"
+        self.app_status.configure(text=text, style="Warn.TLabel")
+
+    def _install_update(self) -> None:
+        found = self.app.app_update
+        if not found or self._app_busy:
+            return
+        fans = " Automatic fan control is restored first." if self.app.fan_curve.curve_owns_fans else ""
+        if not messagebox.askokcancel(
+            "Framework System Tool",
+            f"Download and install Framework System Tool {found.label}?\n\n"
+            f"The download is checked against the release's checksum. The application then "
+            f"closes, installs and starts again.{fans}",
+            parent=self,
+        ):
+            return
+        self._app_busy = True
+        self.install_button.state(["disabled"])
+        self._sync_check_button()
+        self.app_status.configure(text=f"Downloading {found.asset_name}...", style="Muted.TLabel")
+
+        def work() -> tuple[Path | None, str | None]:
+            try:
+                return selfupdate.fetch_installer(found), None
+            except selfupdate.UpdateError as exc:
+                return None, str(exc)
+
+        def finished(outcome: object) -> None:
+            path, error = outcome if isinstance(outcome, tuple) else (None, "The download failed.")
+            self._app_busy = False
+            self.install_button.state(["!disabled"])
+            self._sync_check_button()
+            if path is None:
+                self.app_status.configure(text=error, style="Warn.TLabel")
+                return
+            self.app.install_update(path, found.sha256)
+
+        self.app.run_background(work, finished)
 
     # -- diagnostics collection
 

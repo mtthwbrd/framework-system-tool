@@ -90,6 +90,19 @@ check("runner output", ad.output.get_text(), "USB-C Port 0")
 ad.command.set("--flash-ec /tmp/x.bin"); ad._run(); settle(1)
 check("flash blocked", ad.run_status.cget("text"), "blocked")
 
-app._on_close()
+# Installing an update closes the app from inside the UI pump. The pump
+# used to carry on against the destroyed window and log a TclError.
+_callback_errors = []
+app.report_callback_exception = lambda *exc: _callback_errors.append(exc[1])
+app.post_to_ui(lambda: app.install_update(Path("C:/fake/setup.exe"), "ab" * 32))
+end = time.time() + 1.5
+while time.time() < end:
+    try:
+        app.update()
+    except Exception:  # noqa: BLE001 - the window is gone, which is the point
+        break
+    time.sleep(0.02)
+check("closed from the pump without errors", repr(_callback_errors), "[]")
+check("installer left for main()", repr(app.pending_installer), "setup.exe")
 print("\nFAILED:", fails if fails else "none")
 sys.exit(1 if fails else 0)

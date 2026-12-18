@@ -326,6 +326,14 @@ class SettingsPage(Page):
             command=lambda: self.app.settings.set("confirm_writes", self.confirm_var.get()),
         ).pack(anchor="w")
 
+        self.app_updates_var = tk.BooleanVar(value=bool(self.app.settings.get("check_app_updates", False)))
+        ttk.Checkbutton(
+            behaviour.content,
+            text="Check GitHub for a new version of this application at start-up (once a day)",
+            variable=self.app_updates_var,
+            command=self._toggle_app_updates,
+        ).pack(anchor="w", pady=(6, 0))
+
         self.verbose_var = tk.BooleanVar(value=bool(self.app.settings.get("verbose_logging", False)))
         ttk.Checkbutton(
             behaviour.content,
@@ -393,6 +401,15 @@ class SettingsPage(Page):
         self.app.settings.set("slow_interval", int(self.slow.get()))
         self.app.settings.save()
         self.app.restart_timers()
+
+    def _toggle_app_updates(self) -> None:
+        on = self.app_updates_var.get()
+        self.app.settings.set("check_app_updates", on)
+        if on:
+            # Ticking this is consent to contact GitHub, the same as the
+            # Report page's prompt.
+            self.app.settings.set("allow_network", True)
+        self.app.settings.save()
 
     def _apply_recording(self) -> None:
         self.app.settings.set("record_history", self.record_var.get())

@@ -110,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         config.save = lambda: None  # type: ignore[method-assign]
         config.set("record_history", False)
         config.set("confirm_writes", True)
+        config.set("check_app_updates", False)  # no network during a self-test
 
     logfile = configure_logging(bool(config.get("verbose_logging", False)) or args.verbose)
     log = logging.getLogger(__name__)
@@ -154,6 +155,23 @@ def main(argv: list[str] | None = None) -> int:
         errors = getattr(app, "self_test_errors", -1)
         log.info("Self-test %s", "passed" if errors == 0 else f"FAILED ({errors} errors)")
         return 0 if errors == 0 else 1
+
+    pending = getattr(app, "pending_installer", None)
+    if pending:
+        from . import selfupdate
+
+        installer, sha256 = pending
+        try:
+            log.info("Starting the installer: %s", installer)
+            selfupdate.install(installer, sha256)
+        except selfupdate.UpdateError as exc:
+            log.error("Update not installed: %s", exc)
+            _fatal(f"The update was not installed.\n\n{exc}")
+            return 1
+        except OSError:
+            log.exception("Could not start the installer")
+            _fatal(f"The update was downloaded but the installer would not start.\n\nRun it yourself:\n{installer}")
+            return 1
 
     log.info("Exited cleanly")
     return 0
