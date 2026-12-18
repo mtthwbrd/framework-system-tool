@@ -11,14 +11,32 @@
 
 set -eu
 
+# Allow-list, not block-list: pkexec runs this as root with no password for
+# the active session (see the polkit policy), so a flag added in a later
+# framework_tool release must be refused until it is reviewed and listed.
+# Compare the flag name only, so "--charge-limit=80" matches "--charge-limit".
+# tests/test_safety.py checks this list against the application's flags and
+# FORBIDDEN_FLAGS.
 for arg in "$@"; do
-    # Compare the flag name only, so "--flash-ec=fw.bin" is caught as well as
-    # "--flash-ec fw.bin". The same rule is applied in the application.
-    name=${arg%%=*}
+    case "$arg" in
+        --*) name=${arg%%=*} ;;
+        -v|-vv|-vvv|-h) continue ;;
+        -*) echo "framework-system-tool-ec: $arg is not permitted through this wrapper" >&2; exit 64 ;;
+        *) continue ;;   # a value, not a flag
+    esac
     case "$name" in
-        --flash-ec|--flash-ro-ec|--flash-rw-ec|--flash-gpu-descriptor*|\
-        --dump-ec-flash|--dp-hdmi-update|--reboot-ec|--pd-reset|\
-        --pd-disable|--pd-enable|--remap-key|--thermalset)
+        # allowed-flags-begin
+        --help|--version|--versions|--esrt|--power|--thermal|--thermalget|--sensors|\
+        --pdports|--pd-info|--privacy|--intrusion|--inputdeck|--expansion-bay|\
+        --stylus-battery|--audio-card-info|--dp-hdmi-info|--features|--get-gpio|\
+        --console|--driver|--verbose|\
+        --charge-limit|--charge-current-limit|--charge-rate-limit|--kblight|\
+        --fp-brightness|--fp-led-level|--tablet-mode|--touchscreen-enable|\
+        --inputdeck-mode|--fansetduty|--fansetrpm|--autofanctrl|\
+        --haptic-intensity|--click-force|--rgbkbd|--ec-hib-delay)
+        # allowed-flags-end
+            ;;
+        *)
             echo "framework-system-tool-ec: $name is not permitted through this wrapper" >&2
             exit 64
             ;;
@@ -47,9 +65,20 @@ fi
 # A hung EC call would then block the app's single worker forever, so impose
 # the time limit here, as root. "--console follow" is meant to run until
 # stopped, so it is exempt; the app ends it by closing the pipe.
-case " $* " in
-    *" --console follow "*|*" --console=follow "*)
-        exec "$tool" "$@"
-        ;;
-esac
+# Only when that is the whole command (after an optional --driver), so it
+# cannot be appended to lift the limit from anything else.
+console_follow_only() {
+    case "${1:-}" in
+        --driver) [ $# -ge 2 ] && shift 2 ;;
+        --driver=*) shift ;;
+    esac
+    case $# in
+        1) [ "$1" = --console=follow ] ;;
+        2) [ "$1" = --console ] && [ "$2" = follow ] ;;
+        *) return 1 ;;
+    esac
+}
+if console_follow_only "$@"; then
+    exec "$tool" "$@"
+fi
 exec timeout --kill-after=5 30 "$tool" "$@"

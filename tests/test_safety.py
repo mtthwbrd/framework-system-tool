@@ -80,6 +80,73 @@ def test_thermalset_is_forbidden():
     assert "thermalset" in FORBIDDEN_FLAGS
 
 
+# --- The Linux privileged wrapper ---------------------------------------------
+# pkexec runs it as root with no password for the active session, so it must
+# allow only flags the app uses, never block-list. The Python flag lists and
+# the shell lists cannot share code, so these tests keep them in step.
+
+import re  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+WRAPPER = ROOT / "packaging" / "linux" / "framework-system-tool-ec"
+# The application's own command-line options and text that only looks like a flag.
+NOT_TOOL_FLAGS = {"reset-config", "self-test", "flag", "test", "verbose"}
+
+
+def _wrapper_allowed() -> set[str]:
+    text = WRAPPER.read_text(encoding="utf-8")
+    block = re.search(r"# allowed-flags-begin\n(.*?)# allowed-flags-end", text, re.S)
+    assert block, "allowed-flags markers missing from the wrapper"
+    return set(re.findall(r"--([a-z0-9-]+)", block.group(1)))
+
+
+def _flags_the_app_sends() -> set[str]:
+    found: set[str] = set()
+    for path in (ROOT / "framework_system_tool").rglob("*.py"):
+        found |= set(re.findall(r'"--([a-z0-9-]+)', path.read_text(encoding="utf-8")))
+    # Forbidden names appear in messages and examples; they are never sent.
+    return found - NOT_TOOL_FLAGS - set(FORBIDDEN_FLAGS)
+
+
+def test_wrapper_allows_every_flag_the_app_sends():
+    from framework_system_tool.fwtool import WRITE_FLAGS
+    missing = (_flags_the_app_sends() | set(WRITE_FLAGS)) - _wrapper_allowed()
+    assert not missing, f"wrapper would refuse: {sorted(missing)}"
+
+
+def test_wrapper_allows_nothing_forbidden():
+    clash = {f for f in _wrapper_allowed() if f in FORBIDDEN_FLAGS or f.startswith("flash")}
+    assert not clash, sorted(clash)
+
+
+def _run_wrapper(*args: str) -> int:
+    sh = shutil.which("sh")
+    proc = subprocess.run([sh, str(WRAPPER), *args], capture_output=True, text=True, timeout=60)
+    return proc.returncode
+
+
+def test_wrapper_refuses_unknown_and_forbidden_flags():
+    if not shutil.which("sh"):
+        print("    (skipped: no sh)")
+        return
+    for args in (["--flash-ec=fw.bin"], ["--versions", "--reboot-ec", "jump-ro"],
+                 ["--some-flag-added-later"], ["--some-flag-added-later", "--console", "follow"],
+                 ["-x"], ["--driver", "cros-ec", "--pd-reset=0"]):
+        assert _run_wrapper(*args) == 64, args
+
+
+def test_wrapper_passes_allowed_flags_to_the_tool():
+    if not shutil.which("sh"):
+        print("    (skipped: no sh)")
+        return
+    # 64 is the wrapper's refusal. Anything else means the filter let it
+    # through (127 where framework_tool is not installed in a system path).
+    for args in (["--help"], ["--driver", "cros-ec", "--help"], ["-vv", "--help"]):
+        assert _run_wrapper(*args) != 64, args
+
+
 # --- The mock as a .py tool path ---------------------------------------------
 # Windows cannot execute a .py file directly (WinError 193), so the GUI tests
 # could not reach the mock there. A .py tool path runs through the current
