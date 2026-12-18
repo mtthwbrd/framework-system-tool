@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from .. import __app_name__
 from .. import history as hist
 from ..widgets import KeyValueGrid, LineChart, series_colours
 from .base import Page
@@ -231,13 +232,13 @@ class HistoryPage(Page):
             return
         try:
             rows = self.app.history.export_csv(Path(path), hours=self._hours)
-            messagebox.showinfo("Framework System Tool", f"Wrote {rows:,} rows.", parent=self)
+            messagebox.showinfo(__app_name__, f"Wrote {rows:,} rows.", parent=self)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("Framework System Tool", f"Export failed: {exc}", parent=self)
+            messagebox.showerror(__app_name__, f"Export failed: {exc}", parent=self)
 
     def _clear(self) -> None:
         if not messagebox.askokcancel(
-            "Framework System Tool",
+            __app_name__,
             "Delete all recorded history? Battery wear tracking starts again from nothing.",
             parent=self,
         ):

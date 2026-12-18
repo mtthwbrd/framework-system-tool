@@ -188,6 +188,15 @@ def test_py_tool_path_still_blocks_forbidden_flags():
     assert result.returncode == -1 and "blocked" in (result.error or ""), result
 
 
+def test_theme_default_matches_theme_module():
+    # Settings defaults live only in config.DEFAULTS, so the theme default
+    # there must name a theme that exists and is the module's own default.
+    from framework_system_tool import theme
+    from framework_system_tool.config import DEFAULTS
+
+    assert DEFAULTS["theme"] == theme.DEFAULT_THEME, DEFAULTS["theme"]
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

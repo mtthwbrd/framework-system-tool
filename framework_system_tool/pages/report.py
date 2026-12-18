@@ -8,7 +8,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from .. import __version__, diagnostics, selfupdate, updates
+from .. import __app_name__, __version__, diagnostics, selfupdate, updates
 from .. import config as config_module
 from ..fwtool import Result
 from ..widgets import ConsoleText, KeyValueGrid
@@ -138,9 +138,9 @@ class ReportPage(Page):
     # -- updates
 
     def _check_updates(self) -> None:
-        if not self.app.settings.get("allow_network", False):
+        if not self.app.settings.get("allow_network"):
             if not messagebox.askokcancel(
-                "Framework System Tool",
+                __app_name__,
                 "Checking for updates contacts api.github.com, for new releases of "
                 "framework_tool and of this application. Nothing else uses the network. "
                 "Allow it?\n\nA daily check at start-up is a separate choice in Settings.",
@@ -242,7 +242,7 @@ class ReportPage(Page):
             return
         fans = " Automatic fan control is restored first." if self.app.fan_curve.curve_owns_fans else ""
         if not messagebox.askokcancel(
-            "Framework System Tool",
+            __app_name__,
             f"Download and install Framework System Tool {found.label}?\n\n"
             f"The download is checked against the release's checksum. The application then "
             f"closes, installs and starts again.{fans}",
@@ -368,7 +368,7 @@ class ReportPage(Page):
                 Path(path).write_text(self._markdown, encoding="utf-8")
             self.diag_status.configure(text=f"Saved to {Path(path).name}")
         except OSError as exc:
-            messagebox.showerror("Framework System Tool", f"Could not save: {exc}", parent=self)
+            messagebox.showerror(__app_name__, f"Could not save: {exc}", parent=self)
 
     def _copy(self) -> None:
         self.clipboard_clear()

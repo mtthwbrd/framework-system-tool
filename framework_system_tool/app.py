@@ -14,9 +14,10 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from tkinter import messagebox, ttk
 
+from . import __app_name__, hidpi, selfupdate, theme
 from . import config as config_module
-from . import hidpi, selfupdate, theme
 from . import history as history_module
+from .compat import IS_WINDOWS
 from .config import Config
 from .fancurve import FanCurveController
 from .fwtool import (
@@ -40,7 +41,7 @@ class Application(tk.Tk):
     def __init__(self, config: Config) -> None:
         super().__init__()
         self.settings = config
-        self.palette = theme.get(config.get("theme", theme.DEFAULT_THEME))
+        self.palette = theme.get(config.get("theme"))
         self.elevated = is_elevated()
 
         self.tool = FrameworkTool(config)
@@ -48,12 +49,12 @@ class Application(tk.Tk):
 
         # Scaling must be resolved before any widget is measured, and DPI
         # awareness before the window exists at all (see __main__).
-        self.ui_scale = hidpi.apply_scaling(self, float(config.get("ui_scale", 0)) or None)
+        self.ui_scale = hidpi.apply_scaling(self, float(config.get("ui_scale")) or None)
 
-        self.title("Framework System Tool")
+        self.title(__app_name__)
         self._set_window_icon()
         try:
-            self.geometry(config.get("geometry", "1080x760"))
+            self.geometry(config.get("geometry"))
         except tk.TclError:
             self.geometry("1080x760")
         self._keep_on_screen()
@@ -66,11 +67,11 @@ class Application(tk.Tk):
         # Recording runs regardless of which page is open, so battery wear is
         # tracked even if the History page is never visited.
         self.history: history_module.HistoryStore | None = None
-        if config.get("record_history", True):
+        if config.get("record_history"):
             try:
                 self.history = history_module.HistoryStore(
                     config_module.app_data_dir() / "history.db",
-                    retention_days=int(config.get("history_retention_days", 180)),
+                    retention_days=int(config.get("history_retention_days")),
                 )
             except Exception:  # noqa: BLE001 - recording is a nicety, not a requirement
                 log.exception("Could not start history recording")
@@ -123,7 +124,7 @@ class Application(tk.Tk):
         self._pump_results()
         self._tick_fan()
         self._probe_async()
-        if self.settings.get("record_history", True):
+        if self.settings.get("record_history"):
             from . import sysinfo
 
             # Fill the Windows PowerShell caches off the Tk thread.
@@ -142,7 +143,7 @@ class Application(tk.Tk):
 
         self.wordmark = tk.Label(
             self.header,
-            text="Framework System Tool",
+            text=__app_name__,
             bg=self.palette.sidebar_bg,
             fg="#FFFFFF",
             font=(self.palette.font, 13, "bold"),
@@ -347,8 +348,8 @@ class Application(tk.Tk):
         """
         if not self._alive:
             return
-        self.ui_scale = hidpi.apply_scaling(self, float(self.settings.get("ui_scale", 0)) or None)
-        self.apply_theme(self.settings.get("theme", theme.DEFAULT_THEME))
+        self.ui_scale = hidpi.apply_scaling(self, float(self.settings.get("ui_scale")) or None)
+        self.apply_theme(self.settings.get("theme"))
         self.set_status(f"Interface scale now {self.ui_scale:.2f}x. Restart for the cleanest layout.")
 
     def _set_window_icon(self) -> None:
@@ -376,7 +377,7 @@ class Application(tk.Tk):
 
     def _install_signal_handlers(self) -> None:
         """SIGTERM and SIGHUP skip atexit entirely, so route them to a clean close."""
-        if platform.system() == "Windows":
+        if IS_WINDOWS:
             return
 
         def handler(_signum, _frame) -> None:
@@ -411,7 +412,7 @@ class Application(tk.Tk):
             self.set_status("framework_tool not found")
             install = (
                 "winget install framework_tool"
-                if platform.system() == "Windows"
+                if IS_WINDOWS
                 else "your package manager, or cargo install --locked framework_tool"
             )
             self.show_banner(
@@ -453,7 +454,7 @@ class Application(tk.Tk):
             self.badge.configure(text="EC access available", fg=self.palette.ok)
             self.elevate_button.pack_forget()
             return
-        if platform.system() == "Windows":
+        if IS_WINDOWS:
             self.badge.configure(text="Not elevated. EC reads will fail.", fg=self.palette.warn)
             self.elevate_button.pack(side="right", pady=13, padx=(0, 16))
         else:
@@ -464,7 +465,7 @@ class Application(tk.Tk):
             self._on_close()
         else:
             messagebox.showerror(
-                "Framework System Tool",
+                __app_name__,
                 "The elevation request was refused.",
                 parent=self,
             )
@@ -490,13 +491,13 @@ class Application(tk.Tk):
                 self._current.refresh_fast()
             except Exception:  # noqa: BLE001 - one bad page must not stop the app
                 log.exception("refresh_fast failed on %s", type(self._current).__name__)
-        interval = max(1, int(self.settings.get("fast_interval", 2)))
+        interval = max(1, int(self.settings.get("fast_interval")))
         self._fast_job = self.after(interval * 1000, self._tick_fast)
 
     def _tick_slow(self) -> None:
         if not self._alive:
             return
-        interval = int(self.settings.get("slow_interval", 10))
+        interval = int(self.settings.get("slow_interval"))
         if interval > 0 and self._current is not None:
             try:
                 self._current.refresh_slow()
@@ -540,7 +541,7 @@ class Application(tk.Tk):
         if self.history is None or not self.tool.path:
             return
         now = time.monotonic()
-        period = max(30, int(self.settings.get("history_interval", 120)))
+        period = max(30, int(self.settings.get("history_interval")))
         if now - self._last_record < period:
             return
         self._last_record = now
@@ -670,7 +671,7 @@ class Application(tk.Tk):
             first = args[0].lstrip("-").split("=", 1)[0] if args else ""
             is_write = first in WRITE_FLAGS and (len(args) > 1 or "=" in args[0] or first == "autofanctrl")
             priority = PRIORITY_WRITE if is_write else PRIORITY_READ
-        verbose = bool(self.settings.get("verbose_logging", False))
+        verbose = bool(self.settings.get("verbose_logging"))
 
         def wrapped(result: Result) -> None:
             if verbose or not result.ok:
@@ -705,9 +706,9 @@ class Application(tk.Tk):
 
     def confirm_write(self, question: str) -> bool:
         """Ask before a hardware write, unless the user has turned that off."""
-        if not self.settings.get("confirm_writes", True):
+        if not self.settings.get("confirm_writes"):
             return True
-        return messagebox.askokcancel("Framework System Tool", question, parent=self)
+        return messagebox.askokcancel(__app_name__, question, parent=self)
 
     def explain_failure(self, result: Result) -> str:
         """Turn a failed call into something worth reading.
@@ -719,7 +720,7 @@ class Application(tk.Tk):
         if not self.elevated:
             hint = (
                 "Run as administrator to read the EC."
-                if platform.system() == "Windows"
+                if IS_WINDOWS
                 else "Run as root to read the EC."
             )
             return f"{hint} {detail[:160]}".strip()
@@ -729,14 +730,14 @@ class Application(tk.Tk):
 
     def open_path(self, path: Path) -> None:
         try:
-            if platform.system() == "Windows":
+            if IS_WINDOWS:
                 subprocess.Popen(["explorer", str(path)])
             elif platform.system() == "Darwin":
                 subprocess.Popen(["open", str(path)])
             else:
                 subprocess.Popen(["xdg-open", str(path)])
         except OSError as exc:
-            messagebox.showerror("Framework System Tool", str(exc), parent=self)
+            messagebox.showerror(__app_name__, str(exc), parent=self)
 
     # -- theming
 
@@ -778,9 +779,9 @@ class Application(tk.Tk):
             selfupdate.clear_downloads()
         except OSError:
             pass
-        if not (self.settings.get("allow_network", False) and self.settings.get("check_app_updates", True)):
+        if not (self.settings.get("allow_network") and self.settings.get("check_app_updates")):
             return
-        if not selfupdate.due(float(self.settings.get("last_app_update_check", 0))):
+        if not selfupdate.due(float(self.settings.get("last_app_update_check"))):
             return
         self.check_app_update(announce=True)
 
@@ -848,7 +849,7 @@ class Application(tk.Tk):
         if not self.fan_curve.shutdown():
             try:
                 messagebox.showwarning(
-                    "Framework System Tool",
+                    __app_name__,
                     "Automatic fan control could not be restored. The fans may stay at "
                     "their last setting until the machine restarts.\n\n"
                     "To fix it now, run:  framework_tool --autofanctrl",

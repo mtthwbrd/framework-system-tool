@@ -8,7 +8,7 @@ import sys
 import threading
 import traceback
 
-from . import __version__
+from . import __app_name__, __version__
 from .config import Config, configure_logging
 
 
@@ -24,7 +24,7 @@ def _fatal(message: str) -> None:
 
         root = tk.Tk()
         root.withdraw()
-        messagebox.showerror("Framework System Tool", message)
+        messagebox.showerror(__app_name__, message)
         root.destroy()
     except Exception:  # noqa: BLE001
         if sys.stderr is not None:
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         config.set("confirm_writes", True)
         config.set("check_app_updates", False)  # no network during a self-test
 
-    logfile = configure_logging(bool(config.get("verbose_logging", False)) or args.verbose)
+    logfile = configure_logging(bool(config.get("verbose_logging")) or args.verbose)
     log = logging.getLogger(__name__)
     log.info("Framework System Tool %s starting, logging to %s", __version__, logfile)
     _install_error_hooks(log)

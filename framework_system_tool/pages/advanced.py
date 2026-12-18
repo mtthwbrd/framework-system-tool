@@ -8,8 +8,9 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from .. import __app_name__, theme
 from .. import config as config_module
-from .. import theme
+from ..compat import IS_WINDOWS
 from ..fwtool import Result, forbidden_flag
 from ..widgets import ConsoleText, KeyValueGrid
 from .base import Page
@@ -145,7 +146,7 @@ class SettingsPage(Page):
         path_row.pack(fill="x")
         ttk.Label(path_row, text="Override path", style="Key.TLabel", width=16, anchor="w").pack(side="left")
         self.path_entry = ttk.Entry(path_row)
-        self.path_entry.insert(0, self.app.settings.get("tool_path", ""))
+        self.path_entry.insert(0, self.app.settings.get("tool_path"))
         self.path_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
         ttk.Button(path_row, text="Browse", command=self._browse).pack(side="left", padx=(0, 8))
         ttk.Button(path_row, text="Apply and reprobe", style="Accent.TButton", command=self._apply_path).pack(side="left")
@@ -156,7 +157,7 @@ class SettingsPage(Page):
         self.driver = ttk.Combobox(
             driver_row, values=["", "windows", "cros-ec", "portio"], state="readonly", width=14
         )
-        self.driver.set(self.app.settings.get("driver", ""))
+        self.driver.set(self.app.settings.get("driver"))
         self.driver.pack(side="left", padx=(0, 10))
         ttk.Button(driver_row, text="Apply", command=self._apply_driver).pack(side="left")
         ttk.Label(
@@ -182,7 +183,7 @@ class SettingsPage(Page):
         fast_row.pack(fill="x", pady=(0, 10))
         ttk.Label(fast_row, text="Host telemetry", style="Key.TLabel", width=16, anchor="w").pack(side="left")
         self.fast = ttk.Combobox(fast_row, values=["1", "2", "5", "10"], state="readonly", width=6)
-        self.fast.set(str(self.app.settings.get("fast_interval", 2)))
+        self.fast.set(str(self.app.settings.get("fast_interval")))
         self.fast.pack(side="left")
         ttk.Label(fast_row, text="seconds", style="Key.TLabel").pack(side="left", padx=8)
 
@@ -190,7 +191,7 @@ class SettingsPage(Page):
         slow_row.pack(fill="x")
         ttk.Label(slow_row, text="EC queries", style="Key.TLabel", width=16, anchor="w").pack(side="left")
         self.slow = ttk.Combobox(slow_row, values=["0", "5", "10", "30", "60"], state="readonly", width=6)
-        self.slow.set(str(self.app.settings.get("slow_interval", 10)))
+        self.slow.set(str(self.app.settings.get("slow_interval")))
         self.slow.pack(side="left")
         ttk.Label(slow_row, text="seconds, 0 to poll only on demand", style="Key.TLabel").pack(side="left", padx=8)
 
@@ -203,7 +204,7 @@ class SettingsPage(Page):
             "History recording",
             "Samples battery, temperatures and fans in the background",
         )
-        self.record_var = tk.BooleanVar(value=bool(self.app.settings.get("record_history", True)))
+        self.record_var = tk.BooleanVar(value=bool(self.app.settings.get("record_history")))
         ttk.Checkbutton(
             recording.content,
             text="Record history (takes effect at next launch)",
@@ -217,7 +218,7 @@ class SettingsPage(Page):
         self.history_interval = ttk.Combobox(
             sample_row, values=["30", "60", "120", "300", "600"], state="readonly", width=6
         )
-        self.history_interval.set(str(self.app.settings.get("history_interval", 120)))
+        self.history_interval.set(str(self.app.settings.get("history_interval")))
         self.history_interval.pack(side="left")
         ttk.Label(sample_row, text="seconds", style="Key.TLabel").pack(side="left", padx=8)
 
@@ -227,7 +228,7 @@ class SettingsPage(Page):
         self.retention = ttk.Combobox(
             retention_row, values=["30", "90", "180", "365", "730"], state="readonly", width=6
         )
-        self.retention.set(str(self.app.settings.get("history_retention_days", 180)))
+        self.retention.set(str(self.app.settings.get("history_retention_days")))
         self.retention.pack(side="left")
         ttk.Label(retention_row, text="days", style="Key.TLabel").pack(side="left", padx=8)
         ttk.Button(recording.content, text="Apply recording settings", command=self._apply_recording).pack(
@@ -258,7 +259,7 @@ class SettingsPage(Page):
             self.helper = ttk.Combobox(
                 row, values=["", "pkexec", "sudo"], state="readonly", width=12
             )
-            self.helper.set(self.app.settings.get("privilege_helper", ""))
+            self.helper.set(self.app.settings.get("privilege_helper"))
             self.helper.pack(side="left", padx=(0, 10))
             ttk.Button(row, text="Apply", command=self._apply_helper).pack(side="left")
 
@@ -287,7 +288,7 @@ class SettingsPage(Page):
         self.theme_box = ttk.Combobox(
             theme_row, values=list(self._theme_labels), state="readonly", width=18
         )
-        current = theme.get(self.app.settings.get("theme", theme.DEFAULT_THEME))
+        current = theme.get(self.app.settings.get("theme"))
         self.theme_box.set(current.label)
         self.theme_box.pack(side="left", padx=(0, 10))
         self.theme_box.bind("<<ComboboxSelected>>", lambda _e: self._apply_theme())
@@ -301,7 +302,7 @@ class SettingsPage(Page):
             state="readonly",
             width=10,
         )
-        current_scale = float(self.app.settings.get("ui_scale", 0) or 0)
+        current_scale = float(self.app.settings.get("ui_scale") or 0)
         self.scale_box.set("Detect" if not current_scale else f"{current_scale:.2f}")
         self.scale_box.pack(side="left", padx=(0, 10))
         ttk.Button(scale_row, text="Apply", command=self._apply_scale).pack(side="left")
@@ -318,7 +319,7 @@ class SettingsPage(Page):
         ).pack(anchor="w", pady=(8, 0))
 
         behaviour = self.stacked_card("Behaviour")
-        self.confirm_var = tk.BooleanVar(value=bool(self.app.settings.get("confirm_writes", True)))
+        self.confirm_var = tk.BooleanVar(value=bool(self.app.settings.get("confirm_writes")))
         ttk.Checkbutton(
             behaviour.content,
             text="Ask before changing a hardware setting",
@@ -326,7 +327,7 @@ class SettingsPage(Page):
             command=lambda: self.app.settings.set("confirm_writes", self.confirm_var.get()),
         ).pack(anchor="w")
 
-        self.app_updates_var = tk.BooleanVar(value=bool(self.app.settings.get("check_app_updates", False)))
+        self.app_updates_var = tk.BooleanVar(value=bool(self.app.settings.get("check_app_updates")))
         ttk.Checkbutton(
             behaviour.content,
             text="Check GitHub for a new version of this application at start-up (once a day)",
@@ -334,7 +335,7 @@ class SettingsPage(Page):
             command=self._toggle_app_updates,
         ).pack(anchor="w", pady=(6, 0))
 
-        self.verbose_var = tk.BooleanVar(value=bool(self.app.settings.get("verbose_logging", False)))
+        self.verbose_var = tk.BooleanVar(value=bool(self.app.settings.get("verbose_logging")))
         ttk.Checkbutton(
             behaviour.content,
             text="Log every command and its timing",
@@ -366,7 +367,7 @@ class SettingsPage(Page):
         )
 
     def _browse(self) -> None:
-        name = "framework_tool.exe" if platform.system() == "Windows" else "framework_tool"
+        name = "framework_tool.exe" if IS_WINDOWS else "framework_tool"
         path = filedialog.askopenfilename(
             parent=self, title="Locate framework_tool", initialfile=name
         )
@@ -377,7 +378,7 @@ class SettingsPage(Page):
     def _apply_path(self) -> None:
         value = self.path_entry.get().strip()
         if value and not Path(value).is_file():
-            messagebox.showerror("Framework System Tool", "That path does not exist.", parent=self)
+            messagebox.showerror(__app_name__, "That path does not exist.", parent=self)
             return
         self.app.settings.set("tool_path", value)
         self.app.settings.save()

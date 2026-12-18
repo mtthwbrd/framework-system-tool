@@ -5,6 +5,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from .. import __app_name__
 from ..fwtool import PRIORITY_WRITE, Result
 from ..profiles import DEFAULTS, Profile, ProfileStore
 from .base import Page
@@ -150,7 +151,7 @@ class ProfilesPage(Page):
 
     def _delete(self, profile: Profile) -> None:
         if not messagebox.askokcancel(
-            "Framework System Tool", f"Delete the {profile.name} profile?", parent=self
+            __app_name__, f"Delete the {profile.name} profile?", parent=self
         ):
             return
         self.store.remove(profile.name)
