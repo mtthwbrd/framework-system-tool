@@ -84,6 +84,9 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 Filename: "{app}\{#AppExeName}"; \
   Description: "Launch {#AppName}"; \
   Flags: nowait postinstall skipifsilent runascurrentuser
+; The in-app updater installs silently after the app has closed: start it
+; again afterwards. A silent install run by hand gets the same.
+Filename: "{app}\{#AppExeName}"; Flags: nowait runascurrentuser; Check: WizardSilent
 
 [UninstallDelete]
 ; Settings, logs and recorded history live in %APPDATA%\FrameworkSystemTool

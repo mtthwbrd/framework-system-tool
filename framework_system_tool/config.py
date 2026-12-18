@@ -47,6 +47,10 @@ DEFAULTS: dict[str, Any] = {
     # The update check is the only thing that touches the network, so it is
     # opt-in and remembered once granted.
     "allow_network": False,
+    # Check this application's own releases once a day at start-up. Needs
+    # allow_network as well; the Report page can always check by hand.
+    "check_app_updates": True,
+    "last_app_update_check": 0,
     # 0 means detect from the display.
     "ui_scale": 0,
     # Linux only: "pkexec", "sudo", or empty to run framework_tool unprivileged.
