@@ -188,6 +188,44 @@ def test_py_tool_path_still_blocks_forbidden_flags():
     assert result.returncode == -1 and "blocked" in (result.error or ""), result
 
 
+def test_launch_command_for_mock_and_binary():
+    from framework_system_tool.fwtool import launch_command
+
+    assert launch_command(MOCK) == [sys.executable, str(MOCK)]
+    exe = Path("C:/tools/framework_tool.exe")
+    assert launch_command(exe) == [str(exe)]
+    sys.frozen = True
+    try:
+        assert launch_command(MOCK) == [str(MOCK)]
+    finally:
+        del sys.frozen
+
+
+def test_stream_blocks_forbidden_flags_like_run():
+    tool = _tool()
+    tool.path = MOCK
+    for flag in ("--flash-ec=fw.bin", "--reboot-ec", "--thermalset=1"):
+        try:
+            tool.stream([flag])
+            raise AssertionError(f"stream started {flag}")
+        except PermissionError as exc:
+            assert "blocked" in str(exc), exc
+        assert "blocked" in (tool.run([flag], use_driver=False, privileged=False).error or "")
+
+
+def test_stream_and_run_refuse_when_tool_missing():
+    tool = _tool()
+    tool.path = None
+    tool.locate = lambda: None
+    try:
+        tool.stream(["--console", "follow"])
+        raise AssertionError("stream started without a tool")
+    except FileNotFoundError:
+        pass
+    result = tool.run(["--power"])
+    assert result.returncode == -1 and "not found" in (result.error or ""), result
+
+
 def test_theme_default_matches_theme_module():
     # Settings defaults live only in config.DEFAULTS, so the theme default
     # there must name a theme that exists and is the module's own default.
