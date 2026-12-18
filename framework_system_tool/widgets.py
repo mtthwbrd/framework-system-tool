@@ -91,9 +91,6 @@ class Card(ttk.Frame):
         self.content = ttk.Frame(self, style="Card.TFrame")
         self.content.pack(fill="both", expand=True)
 
-    def grid_outer(self, **kwargs) -> None:
-        self._outer.grid(**kwargs)
-
     def pack_outer(self, **kwargs) -> None:
         self._outer.pack(**kwargs)
 
@@ -320,12 +317,6 @@ class Gauge(ttk.Frame):
             style = "Accent.Horizontal.TProgressbar"
         self.bar.configure(value=value, style=style)
         self.readout.configure(text=text if text is not None else f"{value:.0f}%")
-
-
-def hsep(parent: tk.Misc, pady: int = 12) -> ttk.Separator:
-    sep = ttk.Separator(parent, orient="horizontal")
-    sep.pack(fill="x", pady=pady)
-    return sep
 
 
 class LineChart(tk.Canvas):

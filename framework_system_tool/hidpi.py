@@ -88,19 +88,6 @@ def apply_scaling(root, override: float | None = None) -> float:
     return scale
 
 
-def get_scale() -> float:
-    return _scale
-
-
 def px(value: float) -> int:
     """Convert a design pixel measurement to a device pixel measurement."""
     return max(1, int(round(value * _scale)))
-
-
-def chars(value: int) -> int:
-    """Widget widths given in characters need no scaling.
-
-    Kept as an explicit no-op so call sites read consistently and nobody
-    later wraps a character width in px() by mistake.
-    """
-    return value

@@ -13,7 +13,6 @@ from .base import Page
 class FirmwarePage(Page):
     title = "Firmware"
     subtitle = "Versions reported by the mainboard and its subsystems"
-    requires = ("versions",)
 
     def build(self) -> None:
         summary = self.stacked_card("Summary")
@@ -90,7 +89,6 @@ class FirmwarePage(Page):
 class PortsPage(Page):
     title = "Ports and modules"
     subtitle = "USB-C negotiation, expansion cards and the input deck"
-    requires = ("pdports",)
 
     QUERIES = [
         ("USB-C ports", "pdports", ["--pdports"], "Negotiated contract per port"),

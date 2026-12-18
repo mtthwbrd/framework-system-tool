@@ -16,7 +16,6 @@ from .base import Page
 class ThermalPage(Page):
     title = "Thermal and fans"
     subtitle = "EC sensor readings and manual fan control"
-    requires = ("thermal",)
 
     def build(self) -> None:
         sensors = self.stacked_card("Sensors", "Names are supplied by the EC firmware")

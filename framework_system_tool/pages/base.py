@@ -16,17 +16,10 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 class Page(ttk.Frame):
-    """One screen in the sidebar.
-
-    `requires` names framework_tool flags the page needs. If the installed
-    tool does not advertise them, the page is still reachable but says so
-    rather than failing when a button is pressed.
-    """
+    """One screen in the sidebar."""
 
     title: str = "Page"
     subtitle: str = ""
-    requires: tuple[str, ...] = ()
-    needs_elevation: bool = False
 
     def __init__(self, parent: tk.Misc, app: Application) -> None:
         super().__init__(parent, style="Window.TFrame")
@@ -124,11 +117,3 @@ class Page(ttk.Frame):
     def supports(self, *flags: str) -> bool:
         return self.app.tool.supports(*flags)
 
-    def unavailable_note(self, parent: tk.Misc, flags: Iterable[str]) -> ttk.Label:
-        names = ", ".join(f"--{f}" for f in flags)
-        return ttk.Label(
-            parent,
-            text=f"This installation of framework_tool does not offer {names}.",
-            style="Muted.TLabel",
-            wraplength=560,
-        )

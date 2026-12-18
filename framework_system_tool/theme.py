@@ -127,10 +127,8 @@ def apply(style: ttk.Style, p: Palette) -> None:
     style.configure("TFrame", background=p.surface)
     style.configure("Window.TFrame", background=p.bg)
     style.configure("Card.TFrame", background=p.surface, relief="flat")
-    style.configure("Header.TFrame", background=p.surface)
 
     style.configure("TLabel", background=p.surface, foreground=p.text, font=body)
-    style.configure("Window.TLabel", background=p.bg, foreground=p.text, font=body)
     style.configure("Heading.TLabel", background=p.surface, foreground=p.text, font=heading)
     style.configure("WindowHeading.TLabel", background=p.bg, foreground=p.text, font=heading)
     style.configure("CardTitle.TLabel", background=p.surface, foreground=p.text, font=(p.font, 11, "bold"))
@@ -138,12 +136,10 @@ def apply(style: ttk.Style, p: Palette) -> None:
     style.configure("WindowMuted.TLabel", background=p.bg, foreground=p.text_muted, font=small)
     style.configure("Key.TLabel", background=p.surface, foreground=p.text_muted, font=body)
     style.configure("Value.TLabel", background=p.surface, foreground=p.text, font=body_bold)
-    style.configure("Mono.TLabel", background=p.surface, foreground=p.text, font=(p.mono, 9))
     style.configure("Big.TLabel", background=p.surface, foreground=p.text, font=(p.font, 26, "bold"))
     style.configure("Ok.TLabel", background=p.surface, foreground=p.ok, font=body_bold)
     style.configure("Warn.TLabel", background=p.surface, foreground=p.warn, font=body_bold)
     style.configure("Danger.TLabel", background=p.surface, foreground=p.danger, font=body_bold)
-    style.configure("Accent.TLabel", background=p.surface, foreground=p.accent, font=body_bold)
 
     style.configure(
         "TButton",
@@ -261,12 +257,3 @@ def apply(style: ttk.Style, p: Palette) -> None:
     style.configure("Accent.Horizontal.TProgressbar", background=p.accent, troughcolor=p.surface_alt, thickness=px(8))
 
     style.configure("TSeparator", background=p.border)
-    style.configure("TNotebook", background=p.bg, borderwidth=0)
-    style.configure("TNotebook.Tab", background=p.bg, foreground=p.text_muted, padding=(px(14), px(7)))
-    style.map(
-        "TNotebook.Tab",
-        background=[("selected", p.surface)],
-        foreground=[("selected", p.text)],
-    )
-    style.configure("TLabelframe", background=p.surface, bordercolor=p.border, foreground=p.text_muted)
-    style.configure("TLabelframe.Label", background=p.surface, foreground=p.text_muted, font=(p.font, 9, "bold"))
