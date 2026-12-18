@@ -21,6 +21,29 @@ test first, and the fan curve never runs unattended.
       config and could not launch the `.py` mock; CI's Windows job now runs
       all six (PR #2). Found while doing the above.
 
+## Release 2.3.0: self-update, review, going public
+
+Inserted ahead of phase 2 on 18 Dec. Three-pass review (code-review,
+simplify, security-review) of the whole repo; IDs refer to that report.
+
+- [ ] Self-update from GitHub releases, modelled on Fiona's (PR #5)
+- [ ] Review fixes on the updater: S1 installer staged admin-only and
+      re-hashed before launch, S2 no link following, B1 close from the UI
+      pump, U1 to U6, https-only asset URLs (PR #5)
+- [ ] S3 Linux wrapper allow-list (PR #6; verify on Fedora in phase 4)
+- [ ] C1 remove dead code (not fancurve.py)
+- [ ] C2 one source of truth: IS_WINDOWS, _no_window_kwargs, settings
+      defaults, window title
+- [ ] C3 one GitHub client for updates.py and selfupdate.py
+- [ ] C4 shared run()/stream() preamble; move the .py mock case to discovery
+- [ ] C5 CI: no duplicate Windows tests, cancel superseded runs, pip cache,
+      tests/run_all.py
+- [ ] C6 less EC traffic: --versions once on Firmware, ports every 60 s
+- [ ] C7 docs, and revise CLAUDE.md
+- [ ] Bump to 2.3.0
+- [ ] P1 public repo from rewritten history (commit emails); Matt makes it
+      public and publishes the release
+
 ## Phase 2: Windows bring-up
 
 - [ ] Confirm framework_tool is installed (winget `FrameworkComputer.framework_tool`)
@@ -31,6 +54,7 @@ test first, and the fan curve never runs unattended.
 - [ ] Compare each against parsers.py and the mock
 - [ ] Compare the real `--help` flag list with the mock's
 - [ ] Report differences, then fix test-first
+- [ ] Redact serial numbers in captures before committing (the repo is public)
 
 ## Phase 3: Windows install
 
@@ -70,3 +94,12 @@ test first, and the fan curve never runs unattended.
 - The polluted Windows config from the test run is kept at
   `%APPDATA%\FrameworkSystemTool.test-pollution-2026-12-17`. Delete once
   phase 3 is done.
+- From the review, to do after the phase 3 walk-through: shared settings-row
+  and SliderRow widgets, Controls rows from a table, `Page.write()`, one
+  platform module, one SQLite read connection per History reload, Table
+  updates in place, shared `--power`/`--thermal` results between pages,
+  history and the fan curve.
+- S4: the elevated Windows app runs framework_tool.exe from user-writable
+  places (PATH, WinGet links, configured path). Remember the hash of the
+  accepted copy and warn when it changes.
+- U7: verify the installer's Authenticode signature once it is signed.
