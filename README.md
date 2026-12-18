@@ -189,7 +189,7 @@ a `v*` or `V*` tag, when you publish a release on GitHub, or when you run it by
 hand with `release_tag` set:
 
 ```
-gh workflow run build.yml -f release_tag=V2.2.0
+gh workflow run build.yml -f release_tag=v2.3.0
 ```
 
 The manual run is the way to add assets to a release whose tagged commit
@@ -216,6 +216,7 @@ produces a genuinely trusted signature.
 
 ```
 framework_system_tool/
+  compat.py      Platform checks shared by the modules that start processes
   config.py      Settings persistence, application paths, logging
   fwtool.py      Tool discovery, capability probe, threaded command queue
   parsers.py     Defensive parsers for framework_tool output
@@ -224,7 +225,9 @@ framework_system_tool/
   fancurve.py    Fan curve controller and its failsafes
   profiles.py    Named setting bundles
   diagnostics.py Diagnostics bundle collection and serial redaction
-  updates.py     GitHub release check
+  github.py      The only network code; refuses unless network use is allowed
+  updates.py     framework_tool release check
+  selfupdate.py  This application's own updates
   hidpi.py       DPI awareness and scaling
   theme.py       Palettes and ttk styling
   widgets.py     Cards, grids, tables, outline views, gauges, line chart
@@ -278,8 +281,10 @@ when the EC itself restarts.
 ## Network use
 
 The app only contacts GitHub, to check for new releases of framework_tool
-and of the app itself. Nothing touches the network until you allow it on the
-Report page, and the choice is remembered. Recorded history and diagnostics
+and of the app itself, and to download an update you have asked for. Nothing
+touches the network until you allow it on the Report page or in Settings, and
+the choice is remembered. All of it goes through one module, `github.py`,
+which refuses every request while network use is off. Recorded history and diagnostics
 stay on the machine unless you export them yourself.
 
 ## Updating
@@ -323,15 +328,23 @@ have and links to the page listing what is current, rather than guessing.
 ## Testing
 
 ```
-python tests/test_parsers.py        # no display or framework_tool needed
-python tests/test_fancurve.py       # fan curve races and failsafes, no display needed
-python tests/test_safety.py         # destructive-flag blocking, no display needed
-python tests/test_smoke.py          # builds every page, cycles all themes
-python tests/test_integration.py    # full GUI against tests/mock_framework_tool.py
-python tests/test_features.py       # history, profiles, fan curve, diagnostics
+python tests/run_all.py               # all seven suites
+python tests/run_all.py --no-display  # only the four that need no display
 ```
 
-The last three need a display. On a headless machine use `xvfb-run -a`.
+The suites, which can also be run one at a time:
+
+```
+tests/test_parsers.py        parsers, against the published sample output
+tests/test_fancurve.py       fan curve races and failsafes
+tests/test_safety.py         destructive-flag blocking and the Linux wrapper
+tests/test_update.py         self-update: versions, checksums, network opt-in
+tests/test_smoke.py          builds every page, cycles all themes (display)
+tests/test_integration.py    full GUI against the mock framework_tool (display)
+tests/test_features.py       history, profiles, fan curve, updates (display)
+```
+
+On a headless Linux machine use `xvfb-run -a python tests/run_all.py`.
 
 `tests/mock_framework_tool.py` emits the sample output published in Framework's
 own `EXAMPLES.md`, so the parsers are tested against real formats rather than

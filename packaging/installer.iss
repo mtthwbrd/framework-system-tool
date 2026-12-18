@@ -3,7 +3,7 @@
 ; Normally run by packaging\build_windows.ps1, which builds with PyInstaller
 ; first and passes the version in:
 ;
-;   iscc /DAppVersion=2.2.0 packaging\installer.iss
+;   iscc /DAppVersion=2.3.0 packaging\installer.iss
 ;
 ; Output lands in packaging\output\FrameworkSystemTool-Setup-<version>.exe
 

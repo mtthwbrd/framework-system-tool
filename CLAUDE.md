@@ -1,154 +1,182 @@
 # Framework System Tool
 
 Desktop GUI (Python, Tkinter) wrapping Framework Computer's `framework_tool` CLI,
-plus host telemetry, history recording, profiles, a fan curve and diagnostics.
-Version 2.2.0 (defined only in `framework_system_tool/__init__.py`). Owner: Matt Bird.
+plus host telemetry, history recording, profiles, a fan curve, diagnostics and
+self-update. The version is defined only in `framework_system_tool/__init__.py`.
 
 Target machine: Framework Laptop 13 (AMD Ryzen 7040), dual boot Windows 11 and
 Fedora. Both platforms matter equally. Assume either unless told which, and ask
 if the answer depends on it.
 
+## Start here
+
+Read `ROADMAP.md` at the start of every session. It is the progress record
+between sessions: tick items as they land on main, and stop at the end of each
+phase for the owner to check before starting the next.
+
 ## Status
 
-Built and tested in a Linux sandbox against a mock `framework_tool` that emits
-the sample output from Framework's EXAMPLES.md. The Linux PyInstaller build has
-been produced and passes `--self-test`. **The Windows build has not yet been
-produced, and nothing has run on real hardware.** Treat everything under
-"Unverified" as a likely source of bugs.
-
-2.2.0 came out of an independent review. Its fixes include: the frozen exe
-crashing on every launch (relative imports; fixed by packaging/launch.py), the
-destructive-flag block being bypassable with `--flag=value`, and several fan
-curve races that could leave fans pinned after Stop or close. Don't reintroduce
-those: the tests for each are in test_fancurve.py, test_safety.py and the last
-section of test_features.py.
+CI builds and tests both platforms, including the Windows installer, and
+attaches them to releases. **Nothing has run on real hardware yet.** Every
+parser is tested only against `tests/mock_framework_tool.py`, which emits the
+sample output from Framework's EXAMPLES.md. Treat "Unverified" below as the
+likely source of bugs.
 
 ## Commands
 
 ```
-pip install -e .                       # editable install
-python -m framework_system_tool        # run (elevate first, or EC pages stay empty)
+pip install -e .                       # editable install (needs a Python with Tk)
+python -m framework_system_tool        # run elevated, or the EC pages stay empty
 python -m framework_system_tool --verbose --reset-config
 
-ruff check .                           # lint, must stay clean
+ruff check .                           # must stay clean (ruff format is not enforced)
+python tests/run_all.py                # every suite; the GUI ones need a display
+python tests/run_all.py --no-display   # headless suites only
+xvfb-run -a python tests/run_all.py    # Linux without a display
+python tests/test_safety.py            # one suite on its own
 
-python tests/test_parsers.py           # no display needed
-python tests/test_fancurve.py          # no display needed
-python tests/test_safety.py            # no display needed
-python tests/test_smoke.py             # needs a display
-python tests/test_integration.py       # needs a display, uses tests/mock_framework_tool.py
-python tests/test_features.py          # needs a display
-
-packaging\build_windows.ps1           # Windows: tests, PyInstaller, self-test, installer
-pip install -e ".[build]"              # Linux build:
-pyinstaller packaging/framework_system_tool.spec --clean --noconfirm
+packaging\build_windows.ps1            # Windows: tests, PyInstaller, self-test, installer
+pyinstaller packaging/framework_system_tool.spec --clean --noconfirm   # Linux build
 dist/FrameworkSystemTool/FrameworkSystemTool --self-test
-packaging/linux/install.sh             # Linux install incl. polkit policy
+packaging/linux/install.sh             # Linux install incl. polkit policy and wrapper
 ```
 
-Tests are plain scripts with a `__main__` runner, not pytest. Keep it that way
-unless asked. On Fedora, `python3-tkinter` must be installed for the GUI tests.
+Tests are plain scripts with a `__main__` runner, not pytest. Keep it that way.
+`run_all.py` picks up any new `tests/test_*.py`; a suite that opens a Tk
+window must be added to its `GUI` set. On Fedora, install `python3-tkinter`.
+
+Every test sets both `APPDATA` and `XDG_CONFIG_HOME` to a temp folder before
+importing the package. A new test must do the same, or it writes to the real
+user config.
+
+## Workflow
+
+- One branch per change, one PR each. Before pushing: `ruff check .` and
+  `python tests/run_all.py` on a desktop, so the GUI suites run too.
+- Merge only with CI green on both platforms. The owner merges and publishes
+  releases.
+- Release tags are lowercase `vX.Y.Z` and must match `__version__`; CI refuses
+  a mismatch.
+- If real output breaks a parser: save it under `tests/real_output/<os>/`,
+  add it to the mock and a failing test in `test_parsers.py`, then fix.
+- Say what is about to happen before anything hard to undo.
 
 ## Layout
 
 ```
 framework_system_tool/
-  config.py       settings JSON, app paths, rotating log
-  fwtool.py       tool discovery, --help capability probe, single-worker command queue
+  __init__.py     __version__ and __app_name__ (use these, never the literals)
+  compat.py       IS_WINDOWS, no_window_kwargs()
+  config.py       settings JSON (DEFAULTS is the only place defaults live), paths, log
+  fwtool.py       tool discovery, --help probe, _prepare() safety path, command queue
   parsers.py      defensive parsers: indentation tree plus fuzzy key lookup
   sysinfo.py      psutil, GPU (CIM on Windows, amdgpu sysfs on Linux), SMBIOS
   history.py      SQLite long/narrow time series, background writer thread
   fancurve.py     fan curve controller and its four failsafes
   profiles.py     named setting bundles
   diagnostics.py  read-only query bundle with serial redaction
-  updates.py      GitHub release check (the only network call)
+  github.py       the only network code; refuses unless allow_network is on
+  updates.py      framework_tool's latest release (via github.py)
+  selfupdate.py   this app's own updates: check, verified download, install
   hidpi.py        DPI awareness and px() scaling
   theme.py        three palettes, ttk styling
   widgets.py      Card, KeyValueGrid, Table, OutlineView, Gauge, LineChart
-  app.py          window, sidebar, timers, UI queue, teardown
+  app.py          window, sidebar, timers, UI queue, run_background, teardown
   pages/          one module per screen group, all subclass pages/base.Page
 packaging/        PyInstaller spec, Inno Setup script, Linux polkit policy and wrapper
 packaging/launch.py  PyInstaller entry point (never point the spec at __main__.py)
-.github/workflows/build.yml  CI for both platforms; attaches release assets on
-                  v*/V* tags, release published, or manual run with release_tag
-tests/            six test scripts plus the mock framework_tool
+.github/workflows/build.yml  CI; attaches assets and SHA256SUMS to releases
+tests/            seven suites, run_all.py, mock_framework_tool.py
 ```
 
 ## Rules that must not be broken
 
-**Tk is only touched from the main thread.** Background threads call
-`app.post_to_ui(callable)`. Never call `after()` or any widget method from a
-worker thread. Every framework_tool call goes through
-`app.submit(key, args, callback)`, which runs on the single worker and delivers
-the callback on the Tk thread. Keys deduplicate in-flight jobs.
+**No EC writes without asking.** Never run a framework_tool command that
+writes to the EC (charge limit, fan duty, backlight, anything with a value)
+on real hardware without the owner's say-so. Read-only queries are fine.
 
-**Never parse framework_tool output with a fixed schema.** Framework state the
-CLI has no stable interface. Use `parse_outline`, `flatten` and `find` from
-parsers.py, and keep raw output visible somewhere in the UI so a format change
-degrades to a blank field rather than a crash.
+**Tk is only touched from the main thread.** Workers call
+`app.post_to_ui(callable)`; slow non-tool work goes through
+`app.run_background(func, on_done)`. Never call `after()` or a widget method
+from a worker. Every framework_tool call goes through
+`app.submit(key, args, callback)`: one worker, callback on the Tk thread, keys
+deduplicate in-flight jobs. How often a page's `refresh_slow` runs is set by
+`Page.slow_every` (Firmware reads once, Ports once a minute, F5 forces).
+
+**Never parse framework_tool output with a fixed schema.** The CLI has no
+stable interface. Use `parse_outline`, `flatten` and `find` from parsers.py,
+and keep raw output visible so a format change blanks a field instead of
+crashing.
 
 **Gate features on probed capabilities.** `app.tool.supports("flag")` reads
 from `--help`. Never assume a flag exists.
 
 **Destructive flags stay blocked.** `FORBIDDEN_FLAGS` in fwtool.py (flashing,
-EC dumps, PD resets, EC reboot, key remap, thermalset) is enforced through
-`forbidden_flag()` in the runner, `stream()` and the Advanced page, and again in
-the Linux privileged wrapper. Always compare the flag *name*
-(`--flash-ec=fw.bin` must be caught). Do not remove or bypass it, including for
-testing.
+EC dumps, PD resets, EC reboot, key remap, thermalset) is checked by
+`forbidden_flag()` in `FrameworkTool._prepare()`, which both `run()` and
+`stream()` go through, and on the Advanced page. Compare the flag *name*
+(`--flash-ec=fw.bin` must be caught). The Linux root wrapper
+(`packaging/linux/framework-system-tool-ec`) has its own allow-list between
+`allowed-flags-begin`/`-end`: a new flag the app sends must be added there,
+and `test_safety.py` fails until it is. Never remove or bypass either list,
+including for testing.
 
 **The fan curve fails safe.** A manual duty persists in the EC until cleared,
-so a bug can leave the fans pinned until a power cycle. Read fancurve.py's
-docstring before touching it. Every fan command goes through the controller
-(`manual()`, `user_restore_auto()`), never straight to submit. Callbacks must
-check the generation. Exit restores via `shutdown()` after the queue is
-stopped, never through the queue. Keep `tests/test_fancurve.py` passing; its
-harness delivers results late on purpose, because instant callbacks hid every
-race the old version had. Write a failing test for any new failure path first.
+so a bug can leave the fans pinned until a power cycle.
+- Never change `fancurve.py` without a failing test first.
+- Never leave the fan curve running unattended; real-fan trials happen with
+  the owner watching.
+- Read fancurve.py's docstring before touching it. Every fan command goes
+  through the controller (`manual()`, `user_restore_auto()`), never straight to
+  submit. Callbacks check the generation. Exit restores via `shutdown()` after
+  the queue stops, never through the queue.
+- `test_fancurve.py` delivers results late on purpose: instant callbacks hid
+  every race the old version had.
 
-**Writes ask first** through `app.confirm_write()`, unless the user has turned
-that off in Settings.
+**Writes ask first** through `app.confirm_write()`, unless turned off in
+Settings.
 
-**Network is opt-in.** The update check is the only outbound request and asks
-before its first use. Don't add others without asking.
+**Network is opt-in and lives in github.py.** `github.allowed()` is checked
+before every request and follows the `allow_network` setting. The daily
+start-up check is a separate opt-in (`check_app_updates`, off by default).
+Don't add any other network use without asking.
+
+**Self-update stays verified.** The installer is only taken from this repo's
+release downloads over https, must be listed in the release's `SHA256SUMS`
+with a matching hash and size, is staged in the admin-only install folder
+(the app runs elevated), and is re-hashed just before it runs. Installing
+closes through `_on_close` first so the fan curve restores automatic control.
+Linux and source installs are told to `git pull` instead.
 
 ## Unverified on real hardware
 
 Check these first. Each is based on documentation, not observation.
 
-- Exact output wording of `--charge-limit`, `--privacy`, `--kblight`,
-  `--fp-brightness` and `--sensors`. The parsers are tolerant but untested
-  against the real tool.
+- Real `framework_tool --help`: capture it and compare the flag set with the mock's.
+- Output wording of `--charge-limit`, `--privacy`, `--kblight`,
+  `--fp-brightness` and `--sensors`.
 - Whether `--driver` should be blank, `windows`, `cros-ec` or `portio` on each OS.
-- The PowerShell CIM queries in sysinfo.py (now cached and run off the Tk
-  thread; check BIOS and driver dates show as yyyy-mm-dd).
-- The Windows PyInstaller build and Inno Setup installer have never been run.
-  Run packaging\build_windows.ps1 and fix whatever it reports first.
-- `uac_admin=True` elevation at launch, and the WinGet step in the installer.
-- System-aware DPI mode at 150% and 200%: sidebar text and table rows should
-  not clip.
-- The Linux polkit policy (allow_active=yes, see its comment) and pkexec
-  wrapper. Check the execute bit on `packaging/linux/install.sh` and
-  `packaging/linux/framework-system-tool-ec` after copying the repo.
-- The real `framework_tool --help` output has not been captured. Save it to
-  tests/real_output/ and compare the flag set against the mock's.
-- The fan curve against real fans. Watch RPM respond before trusting it
-  unattended.
+- The PowerShell CIM queries in sysinfo.py; BIOS and driver dates should show
+  as yyyy-mm-dd.
+- The installer on a real machine: `uac_admin=True` elevation, the WinGet step,
+  and the silent self-update relaunch.
+- DPI at 150% and 200%: sidebar text and table rows should not clip.
+- The Linux polkit policy (allow_active=yes) and pkexec wrapper, including the
+  execute bits on `install.sh` and `framework-system-tool-ec`.
+- The fan curve against real fans.
 
-When something fails on real hardware, capture the real output and add it to
-`tests/mock_framework_tool.py` and `tests/test_parsers.py` before fixing the
-parser, so the fix is pinned by a test.
+Diagnostics and captures contain serial numbers. Redact them before anything
+is committed.
 
-## How Matt wants work delivered
+## Conventions
 
 - Full working files, not fragments, unless a single function is asked for.
 - Comment the non-obvious, skip the obvious.
 - If a library does the job properly, say so before writing something custom.
-- Strong on hardware, CAD and PCB work; weaker on software depth. Explain
-  software design decisions briefly; don't explain hardware basics.
-- If the approach or tool is wrong, say so directly.
-- Practical over theoretical. Favour what can actually be built with what's here.
-- Prose and docs: plain British English, no em dashes, no filler.
+- Explain software design decisions briefly; don't explain hardware basics.
+- Prose, docs and UI text: plain British English, no em dashes, no filler.
+- Commit with `git commit -F <file>` on Windows: PowerShell mangles multi-line
+  `-m` messages.
 
 ## Deliberately not done
 
@@ -157,3 +185,5 @@ parser, so the fix is pinned by a test.
 - No privileged helper service. pkexec on Linux and UAC on Windows are enough
   for a single-user tool.
 - No automatic BIOS version check. Framework publish no machine-readable index.
+- No self-install on Linux: install.sh uses pipx from a checkout, so there is
+  no single file to swap.
