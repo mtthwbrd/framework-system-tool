@@ -44,9 +44,10 @@ simplify, security-review) of the whole repo; IDs refer to that report.
 - [x] C6 less EC traffic: --versions once on Firmware, ports every 60 s
       (PR #13)
 - [x] C7 docs, and revise CLAUDE.md (PR #14)
-- [ ] Bump to 2.3.0
-- [ ] P1 public repo from rewritten history (commit emails); Matt makes it
-      public and publishes the release
+- [x] Bump to 2.3.0 (PR #15)
+- [x] P1 public repo from rewritten history (commit emails); Matt made it
+      public and published v2.3.0 on 18 Dec. PRs #1 to #15 and V2.2.0 live in
+      framework-system-tool-private
 
 ## Phase 2: Windows bring-up
 
