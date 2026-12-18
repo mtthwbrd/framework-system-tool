@@ -319,10 +319,6 @@ def parse_privacy(text: str) -> tuple[str | None, str | None]:
     return camera, mic
 
 
-def parse_kblight(text: str) -> int | None:
-    return percent(text)
-
-
 def parse_help_flags(text: str) -> set[str]:
     """Extract supported long flags from `--help` output.
 

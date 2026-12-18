@@ -17,7 +17,6 @@ PRESETS = [("60%", 60), ("80%", 80), ("90%", 90), ("100%", 100)]
 class PowerPage(Page):
     title = "Battery and power"
     subtitle = "Charge state, pack health and charging limits"
-    requires = ("power", "charge-limit")
 
     def build(self) -> None:
         # Live state

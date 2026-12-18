@@ -90,7 +90,6 @@ WRITE_FLAGS = frozenset(
 
 # Job priorities for CommandQueue. Lower runs first. Fan control must never
 # wait behind a 40-second --versions call.
-PRIORITY_SAFETY = 0
 PRIORITY_WRITE = 5
 PRIORITY_READ = 10
 
@@ -519,10 +518,6 @@ class CommandQueue:
             self._pending.add(key)
         self._in.put(_Job(priority, next(self._seq), key, tuple(str(a) for a in args), callback, timeout))
         return True
-
-    def is_pending(self, key: str) -> bool:
-        with self._pending_lock:
-            return key in self._pending
 
     def _loop(self) -> None:
         while not self._stop.is_set():

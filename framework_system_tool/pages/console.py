@@ -15,7 +15,6 @@ from .base import Page
 class ConsolePage(Page):
     title = "EC console"
     subtitle = "Log output from the embedded controller"
-    requires = ("console",)
 
     def build(self) -> None:
         card = self.stacked_card("Console", "framework_tool --console")
