@@ -13,6 +13,9 @@ from .base import Page
 class FirmwarePage(Page):
     title = "Firmware"
     subtitle = "Versions reported by the mainboard and its subsystems"
+    # Versions do not change while the app runs, and --versions can hold the
+    # EC for 40 seconds. Read once; F5 reads again.
+    slow_every = None
 
     def build(self) -> None:
         summary = self.stacked_card("Summary")
@@ -61,6 +64,7 @@ class FirmwarePage(Page):
     def _on_versions(self, result: Result) -> None:
         self.versions_view.set_text(result.text)
         if not result.ok:
+            self._slow_at = None  # try again on the next slow tick
             self.summary_grid.set("BIOS", self.app.explain_failure(result), style="Muted.TLabel")
             return
         info = parse_versions(result.text)
@@ -89,6 +93,8 @@ class FirmwarePage(Page):
 class PortsPage(Page):
     title = "Ports and modules"
     subtitle = "USB-C negotiation, expansion cards and the input deck"
+    # Eight EC queries per refresh. Once a minute is plenty; F5 for now.
+    slow_every = 60
 
     QUERIES = [
         ("USB-C ports", "pdports", ["--pdports"], "Negotiated contract per port"),

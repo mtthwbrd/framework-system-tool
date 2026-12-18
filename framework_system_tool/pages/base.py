@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 from collections.abc import Callable, Iterable
 from tkinter import ttk
@@ -20,6 +21,10 @@ class Page(ttk.Frame):
 
     title: str = "Page"
     subtitle: str = ""
+    # Seconds between automatic refresh_slow runs while visible. 0: every slow
+    # tick. None: only the first time the page is shown; F5 always runs it.
+    slow_every: float | None = 0
+    _slow_at: float | None = None
 
     def __init__(self, parent: tk.Misc, app: Application) -> None:
         super().__init__(parent, style="Window.TFrame")
@@ -78,7 +83,7 @@ class Page(ttk.Frame):
     def on_show(self) -> None:
         self._visible = True
         self.refresh_fast()
-        self.refresh_slow()
+        self.tick_slow()
 
     def on_hide(self) -> None:
         self._visible = False
@@ -91,7 +96,18 @@ class Page(ttk.Frame):
         """Cheap in-process telemetry. Runs on the fast timer while visible."""
 
     def refresh_slow(self) -> None:
-        """framework_tool calls. Runs on the slow timer while visible."""
+        """framework_tool calls. Runs on the slow timer while visible, see slow_every."""
+
+    def tick_slow(self, force: bool = False) -> None:
+        """Run refresh_slow if slow_every says it is due, or if forced (F5)."""
+        now = time.monotonic()
+        recent = self._slow_at is not None and (
+            self.slow_every is None or now - self._slow_at < self.slow_every
+        )
+        if recent and not force:
+            return
+        self._slow_at = now
+        self.refresh_slow()
 
     def retheme(self, palette: Palette) -> None:
         self.palette = palette
