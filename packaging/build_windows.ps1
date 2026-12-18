@@ -17,7 +17,8 @@
     Stop after PyInstaller. Useful for running the exe straight from dist\.
 
 .PARAMETER SkipTests
-    Skip the parser and fan curve tests. Not recommended.
+    Skip the tests that need no display. Not recommended. CI passes it
+    because it has just run every suite.
 
 .PARAMETER Python
     Python launcher selector, default "3.12". Needs a python.org build, which
@@ -73,11 +74,9 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 # --- tests that need no display or hardware -----------------------------------
 if (-not $SkipTests) {
-    Step "Running parser, safety and fan curve tests"
-    foreach ($suite in "parsers", "safety", "fancurve") {
-        & $py "tests\test_$suite.py"
-        if ($LASTEXITCODE -ne 0) { throw "$suite tests failed" }
-    }
+    Step "Running the tests that need no display"
+    & $py "tests\run_all.py" --no-display
+    if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 }
 
 # --- PyInstaller ---------------------------------------------------------------
