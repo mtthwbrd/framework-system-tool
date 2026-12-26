@@ -1,0 +1,19 @@
+Tool Version:     0.6.7
+OS Version:       Linux 7.3.4-200.fc44.x86_64 #1 SMP PREEMPT_DYNAMIC Tue Nov 10 22:45:35 UTC 2026 x86_64
+Mainboard Hardware
+  Type:           Laptop 13 (AMD Ryzen 7040Series)
+  Revision:       MassProduction
+UEFI BIOS
+  Version:        03.20
+  Release Date:   06/23/2026
+EC Firmware
+  Build version:  azalea_v3.4.113405-ec:e0a4f2,os:7b88e1,cmsis:4aa3ff 2026-05-20 05:29:08 marigold1@ip-172-26-3-226
+  Current image:  RO
+PD Controllers
+  Right (01):       0.0.1C (MainFw)
+  Left  (23):       0.0.1C (MainFw)
+Touchpad
+  Firmware Version: v0704
+NVMe Device: /dev/nvme0
+ Model Number:     Samsung SSD 990 PRO 1TB
+ Firmware Version: 8B2QJXD7

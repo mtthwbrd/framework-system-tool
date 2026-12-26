@@ -1,0 +1,1 @@
+Keyboard backlight: 50%

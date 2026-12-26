@@ -1,0 +1,1 @@
+EC Hibernation Delay: 30s

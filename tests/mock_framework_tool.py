@@ -10,6 +10,24 @@ if os.environ.get("FWTOOL_MOCK_LOG"):
         fh.write(" ".join(a) + "\n")
 if "--versions" in a and os.environ.get("FWTOOL_MOCK_SLOW"):
     time.sleep(float(os.environ["FWTOOL_MOCK_SLOW"]))
+# FWTOOL_MOCK_REAL=<dir> serves output captured on real hardware
+# (tests/real_output/<os>/), named after the arguments without dashes and
+# --driver: "--power -vv" is power_vv.txt. Missing files fall through to the
+# built-in samples below.
+if os.environ.get("FWTOOL_MOCK_REAL"):
+    real_args, skip = [], False
+    for arg in a:
+        if skip:
+            skip = False
+        elif arg == "--driver":
+            skip = True
+        elif not arg.startswith("--driver="):
+            real_args.append(arg.lstrip("-"))
+    capture = os.path.join(os.environ["FWTOOL_MOCK_REAL"], "_".join(real_args or ["help"]) + ".txt")
+    if os.path.isfile(capture):
+        with open(capture, encoding="utf-8") as fh:
+            sys.stdout.write(fh.read())
+        sys.exit(0)
 def has(f): return f in a
 if not a or has("--help"):
     print("""Swiss army knife for Framework laptops

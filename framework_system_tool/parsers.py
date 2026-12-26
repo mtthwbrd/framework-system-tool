@@ -330,3 +330,103 @@ def parse_help_flags(text: str) -> set[str]:
         for match in re.finditer(r"(?<![\w-])--([a-z][a-z0-9-]*)", line):
             flags.add(match.group(1))
     return flags
+
+
+# --- Real-hardware helpers --------------------------------------------------
+# framework_tool reports many EC refusals as an "[ERROR] ..." line and still
+# exits 0 (seen on a Framework 13 AMD with --pdports and --expansion-bay), so
+# the exit code alone cannot say whether a call worked.
+
+_ERROR_LINE = re.compile(r"^\s*\[ERROR\]\s*(?P<msg>.*)$")
+# A "key: value" line, which is what a read that returned data contains.
+_DATA_LINE = re.compile(r"^\s*[^\[\s][^:]*:\s*\S")
+
+
+def ec_error(text: str) -> str | None:
+    """The first "[ERROR] ..." message in text, without the prefix, or None."""
+    for line in text.splitlines():
+        match = _ERROR_LINE.match(line)
+        if match:
+            return match.group("msg").strip()
+    return None
+
+
+def output_failed(text: str) -> bool:
+    """True when the output is an error and nothing else.
+
+    An error line beside real data (one controller of several timing out)
+    still shows the data, so only output with no "key: value" lines fails.
+    """
+    if ec_error(text) is None:
+        return False
+    return not any(_DATA_LINE.match(line) for line in text.splitlines() if not _ERROR_LINE.match(line))
+
+
+def summarise_error_output(text: str) -> tuple[str, bool] | None:
+    """A short status for a card whose query returned no data.
+
+    Returns (message, is_problem), or None when the output is ordinary data.
+    "No ... detected" and empty output mean nothing is connected, which is
+    not a fault; an EC that does not know the command is reported as such.
+    """
+    if not text.strip():
+        return "None connected", False
+    if not output_failed(text):
+        return None
+    message = ec_error(text) or ""
+    lowered = message.lower()
+    if "invalidcommand" in lowered.replace(" ", "") or "invalid command" in lowered:
+        return "Not supported by this EC", True
+    if lowered.startswith("no ") and "detected" in lowered:
+        return "None connected", False
+    return message, True
+
+
+def tool_version(text: str) -> str:
+    """The version number from `--version`.
+
+    0.6.7 prints a "Tool Version Information" heading with "Version: x.y.z"
+    under it; older builds printed "framework_tool x.y.z" on one line.
+    """
+    match = re.search(r"^\s*Version:\s*(\S+)", text, re.M | re.I)
+    if match:
+        return match.group(1)
+    match = re.search(r"\b(\d+\.\d+\.\d+\S*)", text)
+    if match:
+        return match.group(1)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[0] if lines else ""
+
+
+def privacy_engaged(value: str | None) -> bool | None:
+    """True when a privacy switch has cut its device off.
+
+    0.6.7 says "Connected"/"Disconnected" (legend: Black = Device Connected,
+    Red = Device Disconnected). Older wording was "On"/"Off". None when the
+    wording is not recognised, so the page can show it neutrally.
+    """
+    if not value:
+        return None
+    v = value.strip().lower()
+    if v.startswith("disconnect") or v in {"off", "disabled"} or v.startswith("disabl"):
+        return True
+    if v.startswith("connect") or v in {"on", "enabled"} or v.startswith("enabl"):
+        return False
+    return None
+
+
+def board_size(board: str | None) -> int | None:
+    """12, 13 or 16 from a board name such as "Laptop 13 (AMD Ryzen 7040Series)"."""
+    if not board:
+        return None
+    match = re.search(r"\bLaptop\s+(\d+)\b", board)
+    return int(match.group(1)) if match else None
+
+
+def throttle_summary(info: ThermalInfo) -> tuple[str, bool]:
+    """(text, throttling) for the AP throttle state; the EC may say Unknown."""
+    if info.throttle_soft is None and info.throttle_hard is None:
+        return "Not reported", False
+    flags = [name for name, on in (("soft", info.throttle_soft), ("hard", info.throttle_hard)) if on]
+    return (", ".join(flags), True) if flags else ("None", False)
+

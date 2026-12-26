@@ -1,0 +1,18 @@
+Right / Ports 01
+  Silicon ID:     0x3580
+  Mode:           MainFw
+  Flash Row Size: 256 B
+  Ports Enabled:  0, 1
+  Bootloader Version:   Base: 3.6.0.009,  App: 0.0.01
+  FW1 (Backup) Version: Base: 3.7.0.0D0,  App: 0.0.1C
+  FW2 (Main)   Version: Base: 3.7.0.0D0,  App: 0.0.1C
+Left / Ports 23
+  Silicon ID:     0x3580
+  Mode:           MainFw
+  Flash Row Size: 256 B
+  Ports Enabled:  0, 1
+  Bootloader Version:   Base: 3.6.0.009,  App: 0.0.01
+  FW1 (Backup) Version: Base: 3.7.0.0D0,  App: 0.0.1C
+  FW2 (Main)   Version: Base: 3.7.0.0D0,  App: 0.0.1C
+Back
+  Failed to read Silicon ID/Family

@@ -17,10 +17,15 @@ phase for the owner to check before starting the next.
 ## Status
 
 CI builds and tests both platforms, including the Windows installer, and
-attaches them to releases. **Nothing has run on real hardware yet.** Every
-parser is tested only against `tests/mock_framework_tool.py`, which emits the
-sample output from Framework's EXAMPLES.md. Treat "Unverified" below as the
-likely source of bugs.
+attaches them to releases. Fedora has run on real hardware (25 Dec 2026);
+Windows has not. `tests/mock_framework_tool.py` emits the sample output from
+Framework's EXAMPLES.md, or with `FWTOOL_MOCK_REAL` set, output captured on
+real hardware from `tests/real_output/<os>/`. `test_real_output.py` drives the
+GUI against the Fedora captures. Treat "Unverified" below as the likely source
+of bugs.
+
+framework_tool reports many EC refusals as `[ERROR] ...` and still exits 0.
+`Result.ok` treats output that is only an error as a failure.
 
 ## Commands
 
@@ -86,7 +91,7 @@ framework_system_tool/
 packaging/        PyInstaller spec, Inno Setup script, Linux polkit policy and wrapper
 packaging/launch.py  PyInstaller entry point (never point the spec at __main__.py)
 .github/workflows/build.yml  CI; attaches assets and SHA256SUMS to releases
-tests/            seven suites, run_all.py, mock_framework_tool.py
+tests/            eight suites, run_all.py, mock_framework_tool.py, real_output/
 ```
 
 ## Rules that must not be broken
@@ -153,8 +158,8 @@ Linux and source installs are told to `git pull` instead.
 Check these first. Each is based on documentation, not observation.
 
 - Real `framework_tool --help`: capture it and compare the flag set with the mock's.
-- Output wording of `--charge-limit`, `--privacy`, `--kblight`,
-  `--fp-brightness` and `--sensors`.
+- Output wording on Windows of `--charge-limit`, `--privacy`, `--kblight`,
+  `--fp-brightness` and `--sensors` (checked on Fedora).
 - Whether `--driver` should be blank, `windows`, `cros-ec` or `portio` on each OS.
 - The PowerShell CIM queries in sysinfo.py; BIOS and driver dates should show
   as yyyy-mm-dd.

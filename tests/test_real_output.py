@@ -1,0 +1,97 @@
+"""The GUI against output captured on a real Framework 13 AMD (Fedora 44,
+framework_tool 0.6.7). The mock serves tests/real_output/fedora/, so what is
+checked here is what that laptop's owner sees."""
+import os, sys, time, tempfile
+from pathlib import Path
+
+CFG = tempfile.mkdtemp()
+# Windows reads APPDATA, everything else XDG_CONFIG_HOME. Set both, or the
+# test writes to the real user config.
+os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = CFG
+HERE = Path(__file__).resolve().parent
+os.environ["FWTOOL_MOCK_REAL"] = str(HERE / "real_output" / "fedora")
+sys.path.insert(0, str(HERE.parent))
+
+from framework_system_tool.config import Config, configure_logging  # noqa: E402
+configure_logging(False)
+from framework_system_tool.app import Application  # noqa: E402
+
+cfg = Config()
+assert str(cfg.path).startswith(CFG), f"config escaped the temp dir: {cfg.path}"
+cfg.set("tool_path", str(HERE / "mock_framework_tool.py"))
+cfg.set("slow_interval", 0)   # refresh by hand below
+cfg.set("fast_interval", 1)
+
+app = Application(cfg)
+fails = []
+
+
+def settle(seconds=2.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.update(); time.sleep(0.02)
+
+
+def check(label, cond, detail=""):
+    print(f"  {'ok  ' if cond else 'FAIL'} {label}{'' if cond else ': ' + str(detail)}")
+    if not cond: fails.append(label)
+
+
+def wait_for(cond, seconds=20):
+    end = time.time() + seconds
+    while time.time() < end:
+        settle(0.2)
+        if cond():
+            return True
+    return False
+
+
+def label(grid, key):
+    return grid._rows[key].cget("text")
+
+
+def outline_text(view):
+    return [view.tree.item(i, "text") for i in view.tree.get_children()]
+
+
+# probe() reads --help, then --version in a separate call: wait for both.
+wait_for(lambda: app.tool.flags and app.tool.version)
+check("tool version is the number", app.tool.version == "0.6.7", app.tool.version)
+
+# Real --versions says Laptop 13 on any CI runner, whatever its DMI says.
+app.show("OverviewPage"); app._pages["OverviewPage"].refresh_slow()
+check("board known from --versions", wait_for(lambda: app.board_size == 13), app.board_size)
+
+controls = app._pages["ControlsPage"]
+app.show("ControlsPage"); controls.refresh_slow()
+check("privacy engaged is called out",
+      wait_for(lambda: label(controls.privacy_grid, "Camera") == "Cut off by the privacy switch"),
+      label(controls.privacy_grid, "Camera"))
+check("privacy uses the warning style",
+      str(controls.privacy_grid._rows["Camera"].cget("style")) == "Warn.TLabel")
+check("no Laptop 12 rows on a 13", not controls._board_rows, controls._board_rows)
+
+thermal = app._pages["ThermalPage"]
+app.show("ThermalPage"); thermal.refresh_slow()
+check("unknown throttle is not reported as none",
+      wait_for(lambda: label(thermal.throttle_grid, "Throttling") == "Not reported"),
+      label(thermal.throttle_grid, "Throttling"))
+
+ports = app._pages["PortsPage"]
+app.show("PortsPage"); ports.refresh_slow()
+check("no Laptop 16 or 12 cards on a 13",
+      "expansion-bay" not in ports._views and "stylus-battery" not in ports._views, list(ports._views))
+check("unsupported query is labelled",
+      wait_for(lambda: outline_text(ports._views["pdports"]) == ["Not supported by this EC"]),
+      outline_text(ports._views["pdports"]))
+check("no audio card is not an error",
+      wait_for(lambda: outline_text(ports._views["audio-card-info"]) == ["None connected"]),
+      outline_text(ports._views["audio-card-info"]))
+check("real data still shown",
+      wait_for(lambda: "Chassis status" in outline_text(ports._views["intrusion"])),
+      outline_text(ports._views["intrusion"]))
+
+app.queue.shutdown()
+app.destroy()
+print("\nREAL OUTPUT TESTS PASSED" if not fails else f"\nFAILED: {fails}")
+sys.exit(1 if fails else 0)

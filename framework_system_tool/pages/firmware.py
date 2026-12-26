@@ -5,7 +5,7 @@ from __future__ import annotations
 from tkinter import ttk
 
 from ..fwtool import Result
-from ..parsers import parse_versions
+from ..parsers import parse_versions, summarise_error_output
 from ..widgets import KeyValueGrid, OutlineView
 from .base import Page
 
@@ -103,18 +103,24 @@ class PortsPage(Page):
         ("Audio card", "audio-card-info", ["--audio-card-info"], "Needs elevation"),
         ("Input deck", "inputdeck", ["--inputdeck"], "Touchpad and daughterboard presence"),
         ("Expansion bay", "expansion-bay", ["--expansion-bay"], "Laptop 16 only"),
-        ("Stylus battery", "stylus-battery", ["--stylus-battery"], "USI 2.0 stylus only"),
+        ("Stylus battery", "stylus-battery", ["--stylus-battery"], "USI 2.0 stylus, Laptop 12 only"),
         ("Intrusion switches", "intrusion", ["--intrusion"], "Chassis open detection"),
     ]
+
+    # Queries for hardware only one board has. Not sent once the board is
+    # known to be another: --stylus-battery hangs for 30 s on a Laptop 13.
+    BOARD_ONLY = {"expansion-bay": 16, "stylus-battery": 12}
 
     def build(self) -> None:
         self._views: dict[str, OutlineView] = {}
         self._args: dict[str, list[str]] = {}
+        self._card_for: dict = {}
 
         for title, flag, args, note in self.QUERIES:
             if not self.supports(flag):
                 continue
             card = self.stacked_card(title, note)
+            self._card_for[flag] = card
             view = OutlineView(card.content, self.palette, height=9)
             view.pack(fill="both", expand=True)
             self.track_table(view)
@@ -130,12 +136,29 @@ class PortsPage(Page):
                 wraplength=560,
             ).pack(anchor="w")
 
+    def _apply_board(self) -> None:
+        size = self.app.board_size
+        if size is None:
+            return
+        for flag, board in self.BOARD_ONLY.items():
+            if flag in self._views and board != size:
+                view = self._views.pop(flag)
+                if view in self._tables:
+                    self._tables.remove(view)
+                self.remove_card(self._card_for.pop(flag))
+
     def refresh_slow(self) -> None:
+        self._apply_board()
         for flag, view in self._views.items():
-            self.submit(
-                f"ports:{flag}",
-                self._args[flag],
-                lambda result, v=view: v.set_text(
-                    result.text if result.ok else self.app.explain_failure(result)
-                ),
-            )
+            self.submit(f"ports:{flag}", self._args[flag], lambda result, v=view: self._show(v, result))
+
+    def _show(self, view: OutlineView, result: Result) -> None:
+        # "[ERROR] No ... detected" or empty output mean nothing is plugged
+        # in; InvalidCommand means this EC does not offer the query.
+        summary = summarise_error_output(result.stdout) if result.returncode == 0 and not result.error else None
+        if summary is not None:
+            view.set_text(summary[0])
+        elif result.ok:
+            view.set_text(result.text)
+        else:
+            view.set_text(self.app.explain_failure(result))

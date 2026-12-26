@@ -8,7 +8,7 @@ from tkinter import ttk
 from .. import sysinfo
 from ..fancurve import DEFAULT_CURVE, interpolate, validate
 from ..fwtool import Result
-from ..parsers import parse_thermal
+from ..parsers import parse_thermal, throttle_summary
 from ..widgets import ConsoleText, KeyValueGrid, LineChart, Table, series_colours
 from .base import Page
 
@@ -289,15 +289,11 @@ class ThermalPage(Page):
                 self.curve_sensor.set(current if current in names else "hottest sensor")
         self.fan_table.set_rows([(name, f"{rpm} RPM") for name, rpm in info.fans] or [("None reported", "")])
 
-        flags = []
-        if info.throttle_soft:
-            flags.append("soft")
-        if info.throttle_hard:
-            flags.append("hard")
+        text, throttling = throttle_summary(info)
         self.throttle_grid.set(
             "Throttling",
-            ", ".join(flags) if flags else "None",
-            style="Warn.TLabel" if flags else "Value.TLabel",
+            text,
+            style="Warn.TLabel" if throttling else ("Muted.TLabel" if text == "Not reported" else "Value.TLabel"),
         )
 
     def _on_thresholds(self, result: Result) -> None:

@@ -1,0 +1,6 @@
+Chassis status:
+  Coin cell ever removed:   false
+  Chassis currently open:   false
+  Chassis ever opened:      false
+  Chassis opened:           0 times
+  Chassis opened while off: 0 times

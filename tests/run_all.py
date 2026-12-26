@@ -17,7 +17,7 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
-GUI = {"smoke", "integration", "features"}
+GUI = {"smoke", "integration", "features", "real_output"}
 
 
 def suites(display: bool) -> list[str]:

@@ -31,7 +31,7 @@ from .fwtool import (
     relaunch_elevated,
 )
 from .pages import PAGE_ORDER, Page
-from .parsers import parse_power, parse_thermal
+from .parsers import board_size, parse_power, parse_thermal
 from .widgets import ConsoleText
 
 log = logging.getLogger(__name__)
@@ -79,6 +79,7 @@ class Application(tk.Tk):
                 log.exception("Could not start history recording")
         self._last_record = 0.0
         self.last_versions = None
+        self._dmi_board: str | None = None
         # The newer release of this application, once a check has found one.
         self.app_update: selfupdate.Found | None = None
         # (path, sha256) set by install_update(); __main__ runs it after the window has closed.
@@ -705,6 +706,26 @@ class Application(tk.Tk):
         for line in self._log_buffer:
             self.log_view.append(line)
         self._log_buffer.clear()
+
+    @property
+    def board_size(self) -> int | None:
+        """12, 13 or 16 once the board is known, else None.
+
+        From --versions on any OS, or straight away on Linux from the DMI
+        product name, which needs no root. Pages hide hardware the board
+        cannot have only when this is known; unknown shows everything.
+        """
+        info = self.last_versions
+        if info is not None and info.board_type:
+            return board_size(info.board_type)
+        if IS_WINDOWS:
+            return None
+        if self._dmi_board is None:
+            try:
+                self._dmi_board = Path("/sys/class/dmi/id/product_name").read_text(encoding="utf-8").strip()
+            except OSError:
+                self._dmi_board = ""
+        return board_size(self._dmi_board)
 
     def confirm_write(self, question: str) -> bool:
         """Ask before a hardware write, unless the user has turned that off."""

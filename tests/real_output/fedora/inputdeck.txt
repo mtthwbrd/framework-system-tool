@@ -1,0 +1,6 @@
+Input Deck
+  Chassis Closed:      true
+  Audio Daughterboard: Present (10)
+    ADC Value          1663mV
+  Touchpad:            Present (9)
+    ADC Value          1487mV

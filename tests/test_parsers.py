@@ -17,6 +17,12 @@ from framework_system_tool.parsers import (  # noqa: E402
     parse_versions,
 )
 
+REAL = Path(__file__).resolve().parent / "real_output" / "fedora"
+
+
+def real(name: str) -> str:
+    return (REAL / f"{name}.txt").read_text(encoding="utf-8")
+
 POWER = """Battery Cutoff:     Not cut off
 Charger Status
   AC is:            connected
@@ -148,6 +154,102 @@ def test_outline_continuation():
     roots = parse_outline("Battery Capacity: 3387 mAh\n                  60.146 Wh\n")
     assert roots[0].children[0].key == "60.146 Wh"
 
+
+
+# --- Real output: Framework 13 AMD, Fedora 44, framework_tool 0.6.7 ----------
+# Captured through the pkexec wrapper; every one exited 0.
+
+
+def test_real_power():
+    info = parse_power(real("power_vv"))
+    assert info.ac_connected is False and info.charging is False
+    assert (info.lfcc_mah, info.design_mah, info.cycle_count) == (3321, 3915, 407)
+    assert info.serial == "REDACTED"
+    assert round(info.health_percent, 1) == 84.8
+
+
+def test_real_thermal_unknown_throttle_is_not_reported():
+    from framework_system_tool.parsers import throttle_summary
+    info = parse_thermal(real("thermal"))
+    assert [n for n, _v in info.sensors] == ["local_f75303@4d", "cpu_f75303@4d", "ddr_f75303@4d", "cpu@4c"]
+    assert info.fans == [("APU Fan", 2580)]
+    assert info.throttle_soft is None and info.throttle_hard is None
+    assert throttle_summary(info) == ("Not reported", False)
+    assert throttle_summary(parse_thermal(THERMAL)) == ("None", False)
+
+
+def test_real_versions_and_board_size():
+    from framework_system_tool.parsers import board_size
+    info = parse_versions(real("versions"))
+    assert info.bios_version == "03.20" and info.ec_image == "RO"
+    assert board_size(info.board_type) == 13
+    assert board_size("Laptop 16 (AMD Ryzen 7040 Series)") == 16
+    assert board_size("Laptop 12 (13th Gen Intel Core)") == 12
+    assert board_size("Standard PC (Q35 + ICH9, 2009)") is None
+    assert board_size(None) is None
+
+
+def test_tool_version_reads_the_version_line():
+    from framework_system_tool.parsers import tool_version
+    assert tool_version(real("version")) == "0.6.7"
+    assert tool_version("framework_tool 0.6.5\n") == "0.6.5"
+    assert tool_version("") == ""
+
+
+def test_real_charge_limit_and_privacy():
+    from framework_system_tool.parsers import privacy_engaged
+    assert parse_charge_limit(real("charge-limit")) == (0, 100)
+    camera, mic = parse_privacy(real("privacy"))
+    assert (camera, mic) == ("Disconnected", "Disconnected")
+    # "Red = Device Disconnected": the slider is engaged and cuts the device off.
+    assert privacy_engaged("Disconnected") is True
+    assert privacy_engaged("Connected") is False
+    # Older wording, from Framework's EXAMPLES.md.
+    assert privacy_engaged("Off") is True and privacy_engaged("On") is False
+    assert privacy_engaged("something new") is None
+
+
+def test_ec_error_lines_with_exit_code_zero():
+    from framework_system_tool.fwtool import Result
+    from framework_system_tool.parsers import ec_error
+    assert ec_error(real("pdports")) == "EC Response Code: InvalidCommand"
+    assert ec_error(real("expansion-bay")) == "Response(InvalidCommand)"
+    assert ec_error(real("audio-card-info")) == "No Framework Audio Cards detected"
+    assert ec_error(real("power_vv")) is None
+    # The EC console logs "err" mid-line; only a leading [ERROR] counts.
+    assert ec_error(real("console_recent")) is None
+
+    def res(text):
+        return Result(("--x",), 0, text, "", 0.0)
+    assert not res(real("pdports")).ok
+    assert not res(real("expansion-bay")).ok
+    assert not res("[ERROR] EC Response Code: InvalidCommand\n").ok
+    assert res(real("power_vv")).ok and res("").ok
+    # An error line next to real data is shown but does not fail the read.
+    assert res("Mainboard Hardware\n  Type:  Laptop 13\n[ERROR] PD controller timeout\n").ok
+
+
+def test_error_output_summary_for_cards():
+    from framework_system_tool.parsers import summarise_error_output
+    assert summarise_error_output(real("pdports")) == ("Not supported by this EC", True)
+    assert summarise_error_output(real("expansion-bay")) == ("Not supported by this EC", True)
+    assert summarise_error_output(real("audio-card-info")) == ("None connected", False)
+    assert summarise_error_output(real("dp-hdmi-info")) == ("None connected", False)
+    assert summarise_error_output("[ERROR] Something else broke\n") == ("Something else broke", True)
+    assert summarise_error_output(real("pd-info")) is None
+
+
+def test_mock_serves_real_output():
+    import os
+    import subprocess
+    mock = Path(__file__).resolve().parent / "mock_framework_tool.py"
+    env = dict(os.environ, FWTOOL_MOCK_REAL=str(REAL))
+    out = subprocess.run([sys.executable, str(mock), "--driver", "portio", "--power", "-vv"],
+                         capture_output=True, text=True, env=env, timeout=20)
+    assert out.returncode == 0 and out.stdout == real("power_vv"), out
+    out = subprocess.run([sys.executable, str(mock), "--console", "recent"],
+                         capture_output=True, text=True, env=env, timeout=20)
+    assert out.stdout == real("console_recent")
 
 if __name__ == "__main__":
     failures = 0
