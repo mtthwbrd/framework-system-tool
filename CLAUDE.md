@@ -44,6 +44,7 @@ packaging\build_windows.ps1            # Windows: tests, PyInstaller, self-test,
 pyinstaller packaging/framework_system_tool.spec --clean --noconfirm   # Linux build
 dist/FrameworkSystemTool/FrameworkSystemTool --self-test
 packaging/linux/install.sh             # Linux install incl. polkit policy and wrapper
+packaging/linux/install.sh --check     # verify an install (read-only); --dry-run changes nothing
 ```
 
 Tests are plain scripts with a `__main__` runner, not pytest. Keep it that way.
@@ -91,7 +92,7 @@ framework_system_tool/
 packaging/        PyInstaller spec, Inno Setup script, Linux polkit policy and wrapper
 packaging/launch.py  PyInstaller entry point (never point the spec at __main__.py)
 .github/workflows/build.yml  CI; attaches assets and SHA256SUMS to releases
-tests/            eight suites, run_all.py, mock_framework_tool.py, real_output/
+tests/            nine suites, run_all.py, mock_framework_tool.py, real_output/
 ```
 
 ## Rules that must not be broken
@@ -166,9 +167,13 @@ Check these first. Each is based on documentation, not observation.
 - The installer on a real machine: `uac_admin=True` elevation, the WinGet step,
   and the silent self-update relaunch.
 - DPI at 150% and 200%: sidebar text and table rows should not clip.
-- The Linux polkit policy (allow_active=yes) and pkexec wrapper, including the
-  execute bits on `install.sh` and `framework-system-tool-ec`.
 - The fan curve against real fans.
+
+**Tests never reach the real EC.** On the owner's laptop the wrapper is
+installed and polkit lets it run without a password, so an escalated test
+call writes to the real hardware. GUI suites set `privilege_helper` to
+`none` and point at the mock; keep it that way in any new suite. When in
+doubt, run the suites with a stub `pkexec` first on PATH.
 
 Diagnostics and captures contain serial numbers. Redact them before anything
 is committed.
