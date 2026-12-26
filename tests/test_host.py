@@ -38,10 +38,13 @@ cpuinfo.write_text(
     "processor\t: 0\nvendor_id\t: AuthenticAMD\n"
     "model name\t: AMD Ryzen 7 7840U w/ Radeon  780M Graphics\n\nprocessor\t: 1\n"
 )
+# Model Linux here: on Windows cpu_model() reads the registry instead.
+_was_windows, sysinfo.IS_WINDOWS = sysinfo.IS_WINDOWS, False
 check("cpu model from /proc/cpuinfo",
       sysinfo.cpu_model(cpuinfo) == "AMD Ryzen 7 7840U w/ Radeon 780M Graphics", sysinfo.cpu_model(cpuinfo))
 empty = Path(CFG) / "none"
 check("cpu model falls back without cpuinfo", isinstance(sysinfo.cpu_model(empty), str) and sysinfo.cpu_model(empty))
+sysinfo.IS_WINDOWS = _was_windows
 
 Part = namedtuple("Part", "device mountpoint fstype opts")
 Usage = namedtuple("Usage", "total used free percent")
