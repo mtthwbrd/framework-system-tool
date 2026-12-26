@@ -69,7 +69,8 @@ class ControlsPage(Page):
                 "Power button LED",
                 "The fingerprint reader ring",
             )
-            self.fp_grid = KeyValueGrid(fp.content, ["Requested", "Brightness"], key_width=16)
+            # "Requested" is added only if the EC reports it; 0.6.7 on a 13 does not.
+            self.fp_grid = KeyValueGrid(fp.content, ["Brightness"], key_width=16)
             self.fp_grid.pack(fill="x", pady=(0, 12))
 
             if self.supports("fp-led-level"):
@@ -86,6 +87,13 @@ class ControlsPage(Page):
             if self.supports("fp-brightness"):
                 pct_row = ttk.Frame(fp.content, style="Card.TFrame")
                 pct_row.pack(fill="x")
+                self.fp_pct_row = pct_row
+                # Shown instead of the slider once the EC refuses a percentage.
+                self.fp_pct_note = ttk.Label(
+                    fp.content,
+                    text="This EC does not accept a brightness percentage. Use the level above.",
+                    style="Muted.TLabel",
+                )
                 ttk.Label(pct_row, text="Brightness", style="Key.TLabel", width=14, anchor="w").pack(side="left")
                 self.fp_var = tk.IntVar(value=50)
                 ttk.Scale(
@@ -270,7 +278,8 @@ class ControlsPage(Page):
         flat = flatten(parse_outline(result.text))
         requested = find(flat, "Requested")
         brightness = find(flat, "Brightness")
-        self.fp_grid.set("Requested", requested)
+        if requested:
+            self.fp_grid.set("Requested", requested)
         self.fp_grid.set("Brightness", brightness)
         value = percent(brightness)
         if value is not None and self.fp_var is not None:
@@ -300,14 +309,24 @@ class ControlsPage(Page):
     def _set_fp_brightness(self) -> None:
         target = int(self.fp_var.get())
         self._simple_command(
-            ["--fp-brightness", str(target)], f"LED brightness set to {target}%.", "fp", confirm=False
+            ["--fp-brightness", str(target)], f"LED brightness set to {target}%.", "fp", confirm=False,
+            on_result=self._after_fp_percent,
         )
+
+    def _after_fp_percent(self, result: Result) -> None:
+        # Some ECs (the Laptop 13 AMD on BIOS 03.20) answer a percentage with
+        # InvalidVersion and only take --fp-led-level. Offer what works.
+        if "InvalidVersion" in (result.ec_error or ""):
+            self.fp_pct_row.pack_forget()
+            self.fp_pct_note.pack(anchor="w", before=self._status_labels["fp"])
 
     def _set_fp_level(self) -> None:
         level = self.fp_level.get()
         self._simple_command(["--fp-led-level", level], f"LED level set to {level}.", "fp", confirm=False)
 
-    def _simple_command(self, args: list[str], success: str, status_key: str, confirm: bool = True) -> None:
+    def _simple_command(
+        self, args: list[str], success: str, status_key: str, confirm: bool = True, on_result=None
+    ) -> None:
         label = self._status_labels.get(status_key)
         if confirm and not self.app.confirm_write(f"Run framework_tool {' '.join(args)}?"):
             return
@@ -317,6 +336,8 @@ class ControlsPage(Page):
         def done(result: Result) -> None:
             if label is not None:
                 label.configure(text=success if result.ok else self.app.explain_failure(result))
+            if on_result is not None:
+                on_result(result)
             if status_key == "fp" and self.supports("fp-brightness"):
                 self.submit("controls:fp", ["--fp-brightness"], self._on_fp)
 

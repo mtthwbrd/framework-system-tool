@@ -264,3 +264,6 @@ class GraphicsPage(Page):
                 grid.set("VRAM total", gpu.vram_total)
             if gpu.vram_used:
                 grid.set("VRAM used", gpu.vram_used)
+            # Power draw and core clock live in extra and were set only once.
+            for key, value in gpu.extra.items():
+                grid.set(key, value)
