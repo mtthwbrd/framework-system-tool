@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 from .. import __app_name__, theme
 from .. import config as config_module
 from ..compat import IS_WINDOWS
-from ..fwtool import Result, forbidden_flag
+from ..fwtool import PRIVILEGED_WRAPPER, Result, forbidden_flag
 from ..widgets import ConsoleText, KeyValueGrid
 from .base import Page
 
@@ -30,6 +30,17 @@ SUGGESTIONS = [
     "--esrt",
     "--features",
 ]
+
+
+# Settings > Privileges. "" in the config means automatic.
+HELPER_CHOICES = {"automatic": "", "pkexec": "pkexec", "sudo": "sudo", "none": "none"}
+HELPER_LABELS = {v: k for k, v in HELPER_CHOICES.items()}
+ROUTE_LABELS = {
+    "root": "Root",
+    "administrator": "Administrator",
+    "pkexec": "Standard user, EC through pkexec",
+    "sudo": "Standard user, EC through sudo",
+}
 
 
 class AdvancedPage(Page):
@@ -256,28 +267,21 @@ class SettingsPage(Page):
             row.pack(fill="x")
             ttk.Label(row, text="Helper", style="Key.TLabel", width=16, anchor="w").pack(side="left")
             self.helper = ttk.Combobox(
-                row, values=["", "pkexec", "sudo"], state="readonly", width=12
+                row, values=list(HELPER_CHOICES), state="readonly", width=12
             )
-            self.helper.set(self.app.settings.get("privilege_helper"))
+            self.helper.set(HELPER_LABELS.get(self.app.settings.get("privilege_helper"), "automatic"))
             self.helper.pack(side="left", padx=(0, 10))
             ttk.Button(row, text="Apply", command=self._apply_helper).pack(side="left")
 
-            wrapper = Path("/usr/libexec/framework-system-tool-ec")
-            ttk.Label(
+            # Rechecked on every refresh: install.sh may run while the app is open.
+            self.wrapper_note = ttk.Label(
                 privilege.content,
-                text=(
-                    "pkexec escalates only the framework_tool call, through a wrapper covered by "
-                    "a polkit policy, rather than running this whole application as root. "
-                    + (
-                        "The wrapper is installed."
-                        if wrapper.is_file()
-                        else "The wrapper is not installed. Run packaging/linux/install.sh."
-                    )
-                ),
+                text=self._wrapper_text(),
                 style="Muted.TLabel",
                 wraplength=580,
                 justify="left",
-            ).pack(anchor="w", pady=(10, 0))
+            )
+            self.wrapper_note.pack(anchor="w", pady=(10, 0))
 
         appearance = self.stacked_card("Appearance")
         theme_row = ttk.Frame(appearance.content, style="Card.TFrame")
@@ -361,9 +365,11 @@ class SettingsPage(Page):
         self.tool_grid.set("Version", tool.version or "Unknown")
         self.tool_grid.set(
             "Elevation",
-            "Administrator" if self.app.elevated else "Standard user",
-            style="Ok.TLabel" if self.app.elevated else "Warn.TLabel",
+            ROUTE_LABELS.get(tool.ec_route(), "Standard user, no EC access"),
+            style="Ok.TLabel" if tool.ec_route() else "Warn.TLabel",
         )
+        if getattr(self, "wrapper_note", None) is not None:
+            self.wrapper_note.configure(text=self._wrapper_text())
 
     def _browse(self) -> None:
         name = "framework_tool.exe" if IS_WINDOWS else "framework_tool"
@@ -422,8 +428,16 @@ class SettingsPage(Page):
             text="Saved. Turning recording on or off takes effect at next launch."
         )
 
+    def _wrapper_text(self) -> str:
+        installed = Path(PRIVILEGED_WRAPPER).is_file()
+        return (
+            "Automatic uses pkexec once packaging/linux/install.sh has installed its wrapper, "
+            "which escalates only the framework_tool call rather than this whole application. "
+            + ("The wrapper is installed." if installed else "The wrapper is not installed.")
+        )
+
     def _apply_helper(self) -> None:
-        self.app.settings.set("privilege_helper", self.helper.get())
+        self.app.settings.set("privilege_helper", HELPER_CHOICES[self.helper.get()])
         self.app.settings.save()
         self.app.reprobe(lambda: self.tool_status.configure(text=self._probe_summary()))
 

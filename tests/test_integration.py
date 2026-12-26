@@ -14,6 +14,7 @@ from framework_system_tool.app import Application
 cfg = Config()
 assert str(cfg.path).startswith(CFG), f"config escaped the temp dir: {cfg.path}"
 cfg.set("tool_path", str(Path(__file__).resolve().parent / "mock_framework_tool.py"))
+cfg.set("privilege_helper", "none")  # never escalate to the real EC
 cfg.set("slow_interval", 0)
 cfg.set("fast_interval", 1)
 cfg.set("confirm_writes", False)

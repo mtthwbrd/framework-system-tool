@@ -335,7 +335,7 @@ class ReportPage(Page):
         self._markdown = diagnostics.build_markdown(
             self._sections,
             str(self.app.tool.path or ""),
-            self.app.elevated,
+            self.app.ec_access,
             redact_serials=self.redact_var.get(),
         )
         self.preview.set_text(self._markdown)
@@ -347,8 +347,8 @@ class ReportPage(Page):
         note = f"{len(self._sections)} sections collected"
         if failed:
             note += f", {failed} returned an error"
-        if not self.app.elevated:
-            note += ". Not elevated, so EC sections are likely empty."
+        if not self.app.ec_access:
+            note += ". No EC access, so EC sections are likely empty."
         self.diag_status.configure(text=note)
 
     def _save(self) -> None:

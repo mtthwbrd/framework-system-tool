@@ -452,16 +452,27 @@ class Application(tk.Tk):
     def hide_banner(self) -> None:
         self.banner.grid_forget()
 
+    @property
+    def ec_access(self) -> bool:
+        """True when EC calls are elevated: the app is root or administrator,
+        or a privilege helper is set up and has not been refused."""
+        return bool(self.tool.ec_route())
+
     def _update_badge(self) -> None:
-        if self.elevated:
-            self.badge.configure(text="EC access available", fg=self.palette.ok)
+        route = self.tool.ec_route()
+        self._badge_route = route
+        if route:
+            text = f"EC access through {route}" if route in ("pkexec", "sudo") else "EC access available"
+            self.badge.configure(text=text, fg=self.palette.ok)
             self.elevate_button.pack_forget()
             return
         if IS_WINDOWS:
             self.badge.configure(text="Not elevated. EC reads will fail.", fg=self.palette.warn)
             self.elevate_button.pack(side="right", pady=13, padx=(0, 16))
         else:
-            self.badge.configure(text="Not root. EC reads will fail.", fg=self.palette.warn)
+            self.badge.configure(text="No EC access. See Settings, Privileges.", fg=self.palette.warn)
+
+    _badge_route = None
 
     def _elevate(self) -> None:
         if relaunch_elevated():
@@ -678,10 +689,16 @@ class Application(tk.Tk):
 
         def wrapped(result: Result) -> None:
             if verbose or not result.ok:
-                self.log_line(
+                line = (
                     f"{' '.join(result.args)}  ->  rc={result.returncode}  {result.duration:.2f}s"
-                    + (f"  {result.error}" if result.error else "")
+                    + (f"  {result.error or result.ec_error or ''}" if not result.ok else "")
                 )
+                self.log_line(line)
+                # Also to the log file, which the Report bundle includes.
+                (log.info if result.ok else log.warning)("framework_tool %s", line)
+            # A pkexec refusal changes the route; keep the header honest.
+            if self.tool.ec_route() != self._badge_route:
+                self._update_badge()
             callback(result)
 
         return self.queue.submit(key, args, wrapped, timeout, priority)
@@ -739,12 +756,12 @@ class Application(tk.Tk):
         The common cause by far is missing elevation, and the tool's own error
         text does not say so.
         """
-        detail = (result.error or result.stderr or result.stdout or "").strip()
-        if not self.elevated:
+        detail = (result.error or result.ec_error or result.stderr or result.stdout or "").strip()
+        if not self.ec_access:
             hint = (
                 "Run as administrator to read the EC."
                 if IS_WINDOWS
-                else "Run as root to read the EC."
+                else "No EC access: run packaging/linux/install.sh to set up pkexec."
             )
             return f"{hint} {detail[:160]}".strip()
         if not detail:

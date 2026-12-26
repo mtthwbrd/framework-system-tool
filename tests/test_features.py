@@ -19,6 +19,7 @@ MOCK = str(Path(__file__).resolve().parent / "mock_framework_tool.py")
 cfg = Config()
 assert str(cfg.path).startswith(CFG), f"config escaped the temp dir: {cfg.path}"
 cfg.set("tool_path", MOCK)
+cfg.set("privilege_helper", "none")  # never escalate to the real EC
 cfg.set("slow_interval", 5)
 cfg.set("fast_interval", 1)
 cfg.set("confirm_writes", False)
@@ -137,9 +138,16 @@ app.hide_banner()
 app._startup_update_check(); settle(1.0)
 check("no start-up check until opted in", app.app_update is None and cfg.get("last_app_update_check") == 0)
 cfg.set("check_app_updates", True)
-app._startup_update_check(); settle(1.5)
+app._startup_update_check()
+# Wait for the background check rather than a fixed time: under the load of
+# a full run_all it can take longer than 1.5 s.
+for _ in range(100):
+    settle(0.1)
+    if app.app_update is _found and app.banner.winfo_ismapped():
+        break
 check("startup check found the update", app.app_update is _found)
-check("startup check shows a banner", "9.9.9" in app.banner_label.cget("text") and app.banner.winfo_ismapped())
+check("startup check shows a banner", "9.9.9" in app.banner_label.cget("text") and app.banner.winfo_ismapped(),
+      (app.banner_label.cget("text"), app.banner.winfo_ismapped()))
 check("update banner button opens Report", app.banner_action.cget("text") == "Open Report")
 app.banner_action.invoke(); settle(0.5)
 check("banner button went to Report", app._current is rp)

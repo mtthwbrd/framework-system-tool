@@ -19,6 +19,7 @@ from framework_system_tool.app import Application  # noqa: E402
 cfg = Config()
 assert str(cfg.path).startswith(CFG), f"config escaped the temp dir: {cfg.path}"
 cfg.set("tool_path", str(HERE / "mock_framework_tool.py"))
+cfg.set("privilege_helper", "none")  # never escalate to the real EC
 cfg.set("slow_interval", 0)   # refresh by hand below
 cfg.set("fast_interval", 1)
 
@@ -107,6 +108,30 @@ check("no audio card is not an error",
 check("real data still shown",
       wait_for(lambda: "Chassis status" in outline_text(ports._views["intrusion"])),
       outline_text(ports._views["intrusion"]))
+
+# EC access through pkexec. The mock is not in a system location, so model
+# the route rather than install a wrapper.
+from framework_system_tool.fwtool import Result  # noqa: E402
+app.tool.ec_route = lambda: "pkexec"
+app._update_badge()
+check("badge names pkexec", "pkexec" in app.badge.cget("text") and "fail" not in app.badge.cget("text"),
+      app.badge.cget("text"))
+check("an EC error is not blamed on root",
+      app.explain_failure(Result(("--pdports",), 0, "[ERROR] EC Response Code: InvalidCommand\n", "", 0.0))
+      == "EC Response Code: InvalidCommand",
+      app.explain_failure(Result(("--pdports",), 0, "[ERROR] EC Response Code: InvalidCommand\n", "", 0.0)))
+settings = app._pages["SettingsPage"]
+app.show("SettingsPage"); settings.refresh_fast(); settle(0.3)
+check("settings shows the route", "pkexec" in label(settings.tool_grid, "Elevation").lower(),
+      label(settings.tool_grid, "Elevation"))
+app.tool.ec_route = lambda: ""
+app._update_badge()
+check("no route says so", "Settings" in app.badge.cget("text") or "administrator" in app.badge.cget("text").lower(),
+      app.badge.cget("text"))
+check("no route hints at setup",
+      "pkexec" in app.explain_failure(Result(("--power",), 1, "", "Permission denied", 0.0))
+      or "administrator" in app.explain_failure(Result(("--power",), 1, "", "Permission denied", 0.0)).lower())
+del app.tool.ec_route
 
 report = app._pages["ReportPage"]
 app.show("ReportPage"); settle(0.5)

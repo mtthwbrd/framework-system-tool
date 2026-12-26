@@ -54,8 +54,8 @@ class SystemPage(Page):
         )
         self.tool_grid.set(
             "EC access",
-            "Elevated" if self.app.elevated else "Not elevated, EC reads will fail",
-            style="Ok.TLabel" if self.app.elevated else "Warn.TLabel",
+            "Available" if self.app.ec_access else "None, EC reads will fail",
+            style="Ok.TLabel" if self.app.ec_access else "Warn.TLabel",
         )
 
 
