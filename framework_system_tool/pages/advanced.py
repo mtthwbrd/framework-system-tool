@@ -29,7 +29,6 @@ SUGGESTIONS = [
     "--get-gpio",
     "--esrt",
     "--features",
-    "--test",
 ]
 
 

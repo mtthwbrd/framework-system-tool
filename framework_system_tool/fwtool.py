@@ -61,8 +61,42 @@ FORBIDDEN_FLAGS = frozenset(
         "reboot-ec",
         "remap-key",
         "thermalset",
+        # From the real 0.6.7 --help (tests/real_output/fedora/help.txt).
+        "flash-full-ec",
+        "flash-stm32-kbd",
+        "stm32-kbd-erase",
+        "stm32-kbd-reset",
+        "stm32-kbd-identify",
+        "stm32-kbd-no-verify",
+        "stm32-kbd-update-protect",
+        "host-command",
+        "smartbattery-auth",
+        "dump",
+        "dump-gpu-descriptor-file",
+        "pd-addrs",
+        "pd-ports",
+        "force",
     }
 )
+# Short forms of forbidden flags. -f is --force.
+FORBIDDEN_SHORT = frozenset("f")
+
+# The Linux root wrapper's allow-list, mirrored so a refusal is explained here
+# instead of surfacing as the wrapper's exit 64. test_safety.py keeps the two
+# identical.
+WRAPPER_FLAGS = frozenset(
+    {
+        "help", "version", "versions", "esrt", "power", "thermal", "thermalget", "sensors",
+        "pdports", "pd-info", "privacy", "intrusion", "inputdeck", "expansion-bay",
+        "stylus-battery", "audio-card-info", "dp-hdmi-info", "features", "get-gpio",
+        "console", "driver", "verbose",
+        "charge-limit", "charge-current-limit", "charge-rate-limit", "kblight",
+        "fp-brightness", "fp-led-level", "tablet-mode", "touchscreen-enable",
+        "inputdeck-mode", "fansetduty", "fansetrpm", "autofanctrl",
+        "haptic-intensity", "click-force", "rgbkbd", "ec-hib-delay",
+    }
+)
+WRAPPER_SHORT = ("-v", "-vv", "-vvv", "-h")
 
 # Flags that change hardware state when given a value. Used to give writes
 # priority over routine reads.
@@ -101,11 +135,33 @@ def forbidden_flag(args: Iterable[str]) -> str | None:
     """
     for arg in args:
         arg = str(arg)
-        if not arg.startswith("--"):
-            continue
-        name = arg[2:].split("=", 1)[0]
-        if name in FORBIDDEN_FLAGS or name.startswith("flash-gpu-descriptor"):
-            return f"--{name}"
+        if arg.startswith("--"):
+            name = arg[2:].split("=", 1)[0]
+            # Any flashing flag, including ones a later release adds.
+            if name in FORBIDDEN_FLAGS or name.startswith("flash-"):
+                return f"--{name}"
+        elif arg.startswith("-") and len(arg) > 1:
+            # Bundled short flags: "-vf" includes -f.
+            hit = next((c for c in arg[1:] if c in FORBIDDEN_SHORT), None)
+            if hit:
+                return f"-{hit}"
+    return None
+
+
+def wrapper_refusal(args: Iterable[str]) -> str | None:
+    """The first argument the Linux root wrapper would refuse, or None.
+
+    Mirrors the wrapper's checks exactly: long flags must be in its list,
+    short flags only -v, -vv, -vvv and -h, and anything else is a value.
+    """
+    for arg in args:
+        arg = str(arg)
+        if arg.startswith("--"):
+            name = arg[2:].split("=", 1)[0]
+            if name not in WRAPPER_FLAGS:
+                return f"--{name}"
+        elif arg.startswith("-") and arg not in WRAPPER_SHORT:
+            return arg
     return None
 
 
@@ -385,6 +441,12 @@ class FrameworkTool:
                     # Plain "pkexec framework_tool" would prompt on every call,
                     # which makes polling and the fan curve unusable. Refuse.
                     return "The pkexec wrapper is not installed. Run packaging/linux/install.sh."
+                refused = wrapper_refusal(args)
+                if refused:
+                    return (
+                        f"{refused} is not allowed through the pkexec wrapper, which only "
+                        "passes flags this application uses."
+                    )
                 full = ["pkexec", PRIVILEGED_WRAPPER]
             elif helper == "sudo":
                 # Only useful with a NOPASSWD rule; -n fails fast rather than
