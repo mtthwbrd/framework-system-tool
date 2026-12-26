@@ -54,7 +54,8 @@ def outline_text(view):
     return [view.tree.item(i, "text") for i in view.tree.get_children()]
 
 
-wait_for(lambda: app.tool.flags)
+# probe() reads --help, then --version in a separate call: wait for both.
+wait_for(lambda: app.tool.flags and app.tool.version)
 check("tool version is the number", app.tool.version == "0.6.7", app.tool.version)
 
 # On a Laptop 12 the stylus card stays, but is read only on request.
