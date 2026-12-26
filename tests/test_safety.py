@@ -461,7 +461,8 @@ def test_system_tool_paths_match_the_wrapper_order():
 def _discovery_case(tmp: Path, system: list[str], wrapper: bool):
     """A fake PATH copy plus fake system copies; returns (discovered, wrapper_tool)."""
     from framework_system_tool import fwtool
-    saved = (fwtool.SYSTEM_TOOL_PATHS, fwtool.PRIVILEGED_WRAPPER, fwtool.IS_WINDOWS, fwtool.shutil.which)
+    saved = (fwtool.SYSTEM_TOOL_PATHS, fwtool.PRIVILEGED_WRAPPER, fwtool.IS_WINDOWS, fwtool.shutil.which,
+             fwtool.TOOL_NAMES)
     on_path = tmp / "cargo" / "framework_tool"
     on_path.parent.mkdir()
     on_path.write_text("")
@@ -478,12 +479,15 @@ def _discovery_case(tmp: Path, system: list[str], wrapper: bool):
         w.write_text("")
     fwtool.SYSTEM_TOOL_PATHS = tuple(paths)
     fwtool.PRIVILEGED_WRAPPER = str(w)
+    # Model Linux on any runner: Windows looks for framework_tool.exe.
     fwtool.IS_WINDOWS = False
+    fwtool.TOOL_NAMES = ("framework_tool",)
     fwtool.shutil.which = lambda name: str(on_path) if name == "framework_tool" else None
     try:
         return fwtool.discover(""), fwtool.wrapper_tool(), on_path, paths
     finally:
-        fwtool.SYSTEM_TOOL_PATHS, fwtool.PRIVILEGED_WRAPPER, fwtool.IS_WINDOWS, fwtool.shutil.which = saved
+        (fwtool.SYSTEM_TOOL_PATHS, fwtool.PRIVILEGED_WRAPPER, fwtool.IS_WINDOWS, fwtool.shutil.which,
+         fwtool.TOOL_NAMES) = saved
 
 
 def test_discovery_prefers_the_wrappers_tool_once_installed():
