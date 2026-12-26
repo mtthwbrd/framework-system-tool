@@ -28,6 +28,17 @@ cfg.set("history_interval", 30)
 app = Application(cfg)
 fails = []
 
+def until(cond, limit=10.0):
+    """Pump Tk until cond() holds or limit passes. Background work (update
+    checks, downloads) can take well over a second on a loaded CI runner."""
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        settle(0.1)
+        if cond():
+            return True
+    return False
+
+
 def settle(seconds=2.0):
     end = time.time() + seconds
     while time.time() < end:
@@ -141,10 +152,7 @@ cfg.set("check_app_updates", True)
 app._startup_update_check()
 # Wait for the background check rather than a fixed time: under the load of
 # a full run_all it can take longer than 1.5 s.
-for _ in range(100):
-    settle(0.1)
-    if app.app_update is _found and app.banner.winfo_ismapped():
-        break
+until(lambda: app.app_update is _found and app.banner.winfo_ismapped())
 check("startup check found the update", app.app_update is _found)
 check("startup check shows a banner", "9.9.9" in app.banner_label.cget("text") and app.banner.winfo_ismapped(),
       (app.banner_label.cget("text"), app.banner.winfo_ismapped()))
@@ -167,7 +175,7 @@ app._startup_update_check(); settle(1.5)
 check("an uninstallable release is re-checked later", cfg.get("last_app_update_check") == 0)
 app.hide_banner()
 SU.check = lambda: _found
-rp._check_updates(); settle(1.5)
+rp._check_updates(); until(lambda: rp.install_button.winfo_ismapped())
 check("report offers the install", rp.install_button.winfo_ismapped()
       and "9.9.9" in rp.install_button.cget("text"))
 _installed = []
@@ -177,12 +185,12 @@ def _fake_fetch(found):
 SU.fetch_installer = _fake_fetch
 _mb.askokcancel = lambda *a, **k: True
 app.install_update = lambda path, sha: _installed.append((path, sha))
-rp._install_update(); settle(1.0)
+rp._install_update(); until(lambda: _installed)
 check("install hands the verified file and hash to the app",
       _installed == [(Path("C:/fake/setup.exe"), "ab" * 32)], _installed)
 SU.fetch_installer = lambda found: (_ for _ in ()).throw(SU.UpdateError("bad checksum"))
-rp._install_update(); settle(1.0)
-check("a failed download is explained", "bad checksum" in rp.app_status.cget("text"))
+rp._install_update(); until(lambda: "bad checksum" in rp.app_status.cget("text"))
+check("a failed download is explained", "bad checksum" in rp.app_status.cget("text"), rp.app_status.cget("text"))
 SU.check, SU.fetch_installer, SU.why_not_install, _mb.askokcancel, app.install_update, UP.fetch_latest_tool_release = _real
 _closed = []
 _real_close = app._on_close
