@@ -126,7 +126,7 @@ check("settings shows the route", "pkexec" in label(settings.tool_grid, "Elevati
       label(settings.tool_grid, "Elevation"))
 app.tool.ec_route = lambda: ""
 app._update_badge()
-check("no route says so", "Settings" in app.badge.cget("text") or "administrator" in app.badge.cget("text").lower(),
+check("no route says so", ("Not elevated" if sys.platform == "win32" else "Settings") in app.badge.cget("text"),
       app.badge.cget("text"))
 check("no route hints at setup",
       "pkexec" in app.explain_failure(Result(("--power",), 1, "", "Permission denied", 0.0))
