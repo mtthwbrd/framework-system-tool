@@ -198,7 +198,7 @@ def _pkexec_tool(monkey_wrapper: Path) -> FrameworkTool:
 def test_pkexec_path_refuses_what_the_wrapper_refuses_before_spawning():
     import tempfile
     from framework_system_tool import fwtool
-    saved = (fwtool.PRIVILEGED_WRAPPER, fwtool.is_elevated, fwtool.subprocess.Popen)
+    saved = (fwtool.PRIVILEGED_WRAPPER, fwtool.is_elevated, fwtool.subprocess.Popen, fwtool.IS_WINDOWS)
 
     def no_spawn(*a, **k):
         raise AssertionError(f"spawned {a[0] if a else k}")
@@ -206,6 +206,8 @@ def test_pkexec_path_refuses_what_the_wrapper_refuses_before_spawning():
     # A refusal must happen before anything runs. Never let this test start a
     # real pkexec, which would raise a password dialog on the desktop.
     fwtool.subprocess.Popen = no_spawn
+    # The pkexec helper is Linux only; on a Windows runner model Linux.
+    fwtool.IS_WINDOWS = False
     with tempfile.TemporaryDirectory() as tmp:
         fake = Path(tmp) / "wrapper"
         fake.write_text("#!/bin/sh\nexit 0\n")
@@ -218,7 +220,7 @@ def test_pkexec_path_refuses_what_the_wrapper_refuses_before_spawning():
             cmd = tool._command(["--power", "-vv"], use_driver=False, privileged=True)
             assert cmd == ["pkexec", str(fake), "--power", "-vv"], cmd
         finally:
-            fwtool.PRIVILEGED_WRAPPER, fwtool.is_elevated, fwtool.subprocess.Popen = saved
+            fwtool.PRIVILEGED_WRAPPER, fwtool.is_elevated, fwtool.subprocess.Popen, fwtool.IS_WINDOWS = saved
 
 
 def test_advanced_suggestions_all_pass_the_wrapper():
