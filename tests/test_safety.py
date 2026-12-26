@@ -351,6 +351,7 @@ def _linux_setup(tmp: Path, wrapper: bool = True, system_tool: bool = True):
         w.write_text("#!/bin/sh\n")
     if system_tool:
         t.write_text("")
+        t.chmod(0o755)
     fwtool.PRIVILEGED_WRAPPER = str(w)
     fwtool.SYSTEM_TOOL_PATHS = (str(t),)
     fwtool.IS_WINDOWS = False
@@ -441,6 +442,92 @@ def test_refused_pkexec_drops_the_route_until_the_next_probe():
             assert tool.ec_route() == "pkexec"
         finally:
             fwtool.subprocess.Popen = saved_popen
+            restore()
+
+
+# --- Discovery when the wrapper is installed ----------------------------------
+# The wrapper runs the first system copy it finds. If discovery picked another
+# (a cargo build on PATH), EC calls would quietly go unescalated.
+
+
+def test_system_tool_paths_match_the_wrapper_order():
+    from framework_system_tool.fwtool import SYSTEM_TOOL_PATHS
+    text = WRAPPER.read_text(encoding="utf-8")
+    block = text.split("for candidate in", 1)[1].split("do", 1)[0]
+    listed = tuple(re.findall(r"(/\S+)", block))
+    assert listed == SYSTEM_TOOL_PATHS, (listed, SYSTEM_TOOL_PATHS)
+
+
+def _discovery_case(tmp: Path, system: list[str], wrapper: bool):
+    """A fake PATH copy plus fake system copies; returns (discovered, wrapper_tool)."""
+    from framework_system_tool import fwtool
+    saved = (fwtool.SYSTEM_TOOL_PATHS, fwtool.PRIVILEGED_WRAPPER, fwtool.IS_WINDOWS, fwtool.shutil.which)
+    on_path = tmp / "cargo" / "framework_tool"
+    on_path.parent.mkdir()
+    on_path.write_text("")
+    paths = []
+    for name in ("usr-bin", "usr-local-bin"):
+        p = tmp / name / "framework_tool"
+        p.parent.mkdir()
+        if name in system:
+            p.write_text("")
+            p.chmod(0o755)
+        paths.append(str(p))
+    w = tmp / "wrapper"
+    if wrapper:
+        w.write_text("")
+    fwtool.SYSTEM_TOOL_PATHS = tuple(paths)
+    fwtool.PRIVILEGED_WRAPPER = str(w)
+    fwtool.IS_WINDOWS = False
+    fwtool.shutil.which = lambda name: str(on_path) if name == "framework_tool" else None
+    try:
+        return fwtool.discover(""), fwtool.wrapper_tool(), on_path, paths
+    finally:
+        fwtool.SYSTEM_TOOL_PATHS, fwtool.PRIVILEGED_WRAPPER, fwtool.IS_WINDOWS, fwtool.shutil.which = saved
+
+
+def test_discovery_prefers_the_wrappers_tool_once_installed():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        found, wtool, on_path, paths = _discovery_case(Path(tmp), ["usr-local-bin"], wrapper=True)
+        assert wtool == Path(paths[1]) and found == wtool, (found, wtool)
+
+
+def test_wrapper_tool_is_the_first_system_copy():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        found, wtool, on_path, paths = _discovery_case(Path(tmp), ["usr-bin", "usr-local-bin"], wrapper=True)
+        assert wtool == Path(paths[0]) and found == wtool, (found, wtool)
+
+
+def test_discovery_without_wrapper_keeps_path_first():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        found, wtool, on_path, paths = _discovery_case(Path(tmp), ["usr-local-bin"], wrapper=False)
+        assert found == on_path, found
+
+
+def test_a_shadowed_system_copy_is_not_escalated():
+    # /usr/bin wins in the wrapper, so an app pointed at /usr/local/bin
+    # would be escalated to run a different binary.
+    import tempfile
+    from framework_system_tool import fwtool
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        restore = _linux_setup(t)
+        first = t / "first" / "framework_tool"
+        first.parent.mkdir()
+        first.write_text("")
+        first.chmod(0o755)
+        fwtool.SYSTEM_TOOL_PATHS = (str(first), str(t / "framework_tool"))
+        try:
+            tool = _tool()
+            tool.path = t / "framework_tool"
+            tool.config.set("privilege_helper", "")
+            assert tool.ec_route() == "", tool.ec_route()
+            tool.path = first
+            assert tool.ec_route() == "pkexec", tool.ec_route()
+        finally:
             restore()
 
 # --- The mock as a .py tool path ---------------------------------------------

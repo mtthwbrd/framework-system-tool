@@ -224,9 +224,31 @@ def launch_command(path: Path) -> list[str]:
     return [str(path)]
 
 
+def wrapper_tool() -> Path | None:
+    """The framework_tool the Linux wrapper would run: the first system copy."""
+    if IS_WINDOWS:
+        return None
+    for p in SYSTEM_TOOL_PATHS:
+        try:
+            # The wrapper tests -x, so a non-executable file is skipped there too.
+            if Path(p).is_file() and os.access(p, os.X_OK):
+                return Path(p)
+        except OSError:
+            continue
+    return None
+
+
 def candidate_paths() -> list[Path]:
     """Every plausible location for framework_tool, in priority order."""
     out: list[Path] = []
+
+    # Once the wrapper is installed, the copy it runs comes first. A cargo
+    # build earlier on PATH would otherwise win, and EC calls through it
+    # are never escalated.
+    if not IS_WINDOWS and Path(PRIVILEGED_WRAPPER).is_file():
+        chosen = wrapper_tool()
+        if chosen:
+            out.append(chosen)
 
     for name in TOOL_NAMES:
         # Bundled with the app. PyInstaller 6 onedir puts bundled binaries in
@@ -415,11 +437,11 @@ class FrameworkTool:
         chose. Escalating anything else would quietly run a different binary
         against the real EC: a test pointing at the mock did exactly that.
         """
-        if not self.path:
+        target = wrapper_tool()
+        if not self.path or not target:
             return False
         try:
-            mine = Path(self.path).resolve()
-            return any(Path(p).is_file() and Path(p).resolve() == mine for p in SYSTEM_TOOL_PATHS)
+            return Path(self.path).resolve() == target.resolve()
         except OSError:
             return False
 
