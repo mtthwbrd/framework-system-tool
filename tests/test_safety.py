@@ -147,6 +147,79 @@ def test_wrapper_passes_allowed_flags_to_the_tool():
         assert _run_wrapper(*args) != 64, args
 
 
+
+# --- Timeouts through pkexec ---------------------------------------------------
+# A pkexec child runs as root and cannot be killed by the app. Abandoning it
+# released the EC lock while the root process was still talking to the EC,
+# so the next call overlapped it. Found on hardware: --stylus-battery hangs
+# for the wrapper's full 30 s on a Laptop 13.
+
+
+def test_wrapper_time_limit_matches_the_app():
+    from framework_system_tool.fwtool import WRAPPER_KILL_AFTER, WRAPPER_LIMIT
+    text = WRAPPER.read_text(encoding="utf-8")
+    assert f"timeout --kill-after={WRAPPER_KILL_AFTER} {WRAPPER_LIMIT} " in text, (WRAPPER_LIMIT, WRAPPER_KILL_AFTER)
+
+
+class _UnkillableChild:
+    """Stands in for pkexec: kill() is refused, and it exits on its own."""
+
+    def __init__(self, exits_after: float, returncode: int = 124):
+        import time as _t
+        self._t = _t
+        self._end = _t.monotonic() + exits_after
+        self.returncode = None
+        self._rc = returncode
+
+    def kill(self):
+        raise PermissionError("operation not permitted")
+
+    def communicate(self, timeout=None):
+        left = self._end - self._t.monotonic()
+        if timeout is not None and left > timeout:
+            self._t.sleep(timeout)
+            raise subprocess.TimeoutExpired("pkexec", timeout)
+        self._t.sleep(max(0.0, left))
+        self.returncode = self._rc
+        return "", ""
+
+
+def _with_fake_pkexec(child, fn):
+    from framework_system_tool import fwtool
+    saved = (fwtool.subprocess.Popen, fwtool.WRAPPER_LIMIT, fwtool.WRAPPER_KILL_AFTER)
+    fwtool.subprocess.Popen = lambda *a, **k: child
+    fwtool.WRAPPER_LIMIT, fwtool.WRAPPER_KILL_AFTER = 2, 1
+    try:
+        return fn()
+    finally:
+        fwtool.subprocess.Popen, fwtool.WRAPPER_LIMIT, fwtool.WRAPPER_KILL_AFTER = saved
+
+
+def test_timed_out_pkexec_call_keeps_the_lock_until_it_exits():
+    import time
+    tool = _tool()
+    child = _UnkillableChild(exits_after=2.5)
+    started = time.perf_counter()
+    result = _with_fake_pkexec(
+        child, lambda: tool._spawn(["--stylus-battery"], ["pkexec", "/w", "--stylus-battery"], 0.5, started)
+    )
+    took = time.perf_counter() - started
+    # Waited for the child (2.5 s), well past the 0.5 s timeout plus the
+    # 2 s grace that used to apply, and only then gave the result back.
+    assert child.returncode is not None, "child was abandoned while still running"
+    assert took >= 2.4, took
+    assert not result.ok and "timed out" in (result.error or "").lower(), result
+
+
+def test_wrapper_timeout_exit_is_reported_as_a_timeout():
+    import time
+    tool = _tool()
+    child = _UnkillableChild(exits_after=0.1, returncode=124)
+    result = _with_fake_pkexec(
+        child, lambda: tool._spawn(["--stylus-battery"], ["pkexec", "/w", "--stylus-battery"], 10, time.perf_counter())
+    )
+    assert result.returncode == 124 and "timed out" in (result.error or "").lower(), result
+
 # --- The mock as a .py tool path ---------------------------------------------
 # Windows cannot execute a .py file directly (WinError 193), so the GUI tests
 # could not reach the mock there. A .py tool path runs through the current

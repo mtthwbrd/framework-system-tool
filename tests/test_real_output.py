@@ -57,6 +57,23 @@ def outline_text(view):
 wait_for(lambda: app.tool.flags)
 check("tool version is the number", app.tool.version == "0.6.7", app.tool.version)
 
+# On a Laptop 12 the stylus card stays, but is read only on request.
+Application = type(app)
+real_board = Application.board_size
+Application.board_size = property(lambda self: 12)
+sent = []
+real_submit = app.submit
+app.submit = lambda key, *a, **k: (sent.append(key), real_submit(key, *a, **k))[1]
+ports = app._pages["PortsPage"]
+app.show("PortsPage"); ports.refresh_slow(); settle(0.5)
+check("stylus card kept on a 12", "stylus-battery" in ports._views, list(ports._views))
+check("stylus not polled", "ports:stylus-battery" not in sent and "ports:intrusion" in sent, sent)
+ports._read("stylus-battery")
+check("stylus read on request", "ports:stylus-battery" in sent, sent)
+app.submit = real_submit
+Application.board_size = real_board
+settle(1)
+
 # Real --versions says Laptop 13 on any CI runner, whatever its DMI says.
 app.show("OverviewPage"); app._pages["OverviewPage"].refresh_slow()
 check("board known from --versions", wait_for(lambda: app.board_size == 13), app.board_size)
@@ -89,6 +106,14 @@ check("no audio card is not an error",
 check("real data still shown",
       wait_for(lambda: "Chassis status" in outline_text(ports._views["intrusion"])),
       outline_text(ports._views["intrusion"]))
+
+report = app._pages["ReportPage"]
+app.show("ReportPage"); settle(0.5)
+report._start_queries([])
+queued = [args[0] for args, _h in report._pending]
+check("report skips another board's queries",
+      "--stylus-battery" not in queued and "--expansion-bay" not in queued, queued)
+settle(3)
 
 app.queue.shutdown()
 app.destroy()

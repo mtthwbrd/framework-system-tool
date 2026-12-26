@@ -263,6 +263,25 @@ class Result:
 
 
 
+# Queries for hardware only one board has, and that board's size. Not sent
+# once the board is known to be another: --stylus-battery hangs for the
+# wrapper's full 30 s on a Laptop 13.
+BOARD_ONLY_QUERIES = {"expansion-bay": 16, "stylus-battery": 12}
+
+
+def query_applies(flag: str, board: int | None) -> bool:
+    """False when flag is for another board. An unknown board allows all."""
+    need = BOARD_ONLY_QUERIES.get(flag.lstrip("-"))
+    return need is None or board is None or board == need
+
+
+# The Linux wrapper's own time limit: `timeout --kill-after=5 30`, as root.
+# test_safety.py checks these against the wrapper.
+WRAPPER_LIMIT = 30
+WRAPPER_KILL_AFTER = 5
+# timeout(1)'s exit code when it stopped the command.
+TIMEOUT_EXIT = 124
+
 # pkexec exit codes: 126 means the user dismissed or failed authentication,
 # 127 means not authorised (or the wrapper was missing).
 PKEXEC_DENIED = {126, 127}
@@ -424,15 +443,20 @@ class FrameworkTool:
         except subprocess.TimeoutExpired:
             # subprocess.run would kill and then wait without a limit. A child
             # started through pkexec runs as root and cannot be killed from
-            # here, so that wait could block the worker forever. Kill if we
-            # can, wait briefly, and otherwise abandon it. The Linux wrapper
-            # applies its own time limit as root.
+            # here. The wrapper ends it within WRAPPER_LIMIT plus
+            # WRAPPER_KILL_AFTER, so wait that long while still holding the
+            # EC lock: abandoning it let the next call reach the EC while
+            # this one was still running. Anything else gets 2 s after kill.
             try:
                 proc.kill()
             except (PermissionError, ProcessLookupError, OSError):
                 pass
+            grace = 2.0
+            if full[0] == "pkexec":
+                spent = time.perf_counter() - started
+                grace = max(grace, WRAPPER_LIMIT + WRAPPER_KILL_AFTER + 2 - spent)
             try:
-                proc.communicate(timeout=2)
+                proc.communicate(timeout=grace)
             except (subprocess.TimeoutExpired, ValueError, OSError):
                 log.warning("Abandoned an unkillable framework_tool process: %s", " ".join(args))
             elapsed = time.perf_counter() - started
@@ -443,6 +467,9 @@ class FrameworkTool:
         error = None
         if full[0] == "pkexec" and proc.returncode in PKEXEC_DENIED:
             error = "Authorisation was refused or cancelled (pkexec)."
+        elif full[0] == "pkexec" and proc.returncode == TIMEOUT_EXIT:
+            error = f"Timed out after {WRAPPER_LIMIT}s (the privileged wrapper's limit)."
+            log.warning("Wrapper time limit hit: %s", " ".join(args))
         result = Result(tuple(args), proc.returncode, stdout or "", stderr or "", elapsed, error)
         log.debug("run %s -> rc=%s in %.2fs", " ".join(args), result.returncode, elapsed)
         return result

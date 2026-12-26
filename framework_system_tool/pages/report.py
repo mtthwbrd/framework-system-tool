@@ -10,7 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from .. import __app_name__, __version__, diagnostics, selfupdate, updates
 from .. import config as config_module
-from ..fwtool import Result
+from ..fwtool import Result, query_applies
 from ..widgets import ConsoleText, KeyValueGrid
 from .base import Page
 
@@ -289,10 +289,12 @@ class ReportPage(Page):
 
         # Only run queries this build actually supports, so the report is not
         # padded with "unrecognised argument" for half its length.
+        # Nor queries for another board's hardware: --stylus-battery hangs
+        # for 30 s on a Laptop 13.
         self._pending = [
             (args, heading)
             for args, heading in diagnostics.QUERIES
-            if self.supports(args[0].lstrip("-"))
+            if self.supports(args[0].lstrip("-")) and query_applies(args[0], self.app.board_size)
         ]
         self._total = len(self._pending)
         self.diag_status.configure(text=f"Running {self._total} queries...")
