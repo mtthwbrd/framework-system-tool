@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from framework_system_tool.config import Config  # noqa: E402
 from framework_system_tool.fwtool import FORBIDDEN_FLAGS, FrameworkTool, forbidden_flag  # noqa: E402
 
+ROOT = Path(__file__).resolve().parent.parent
+
 BLOCKED = [
     ["--flash-ec", "fw.bin"],
     ["--flash-ec=fw.bin"],
@@ -25,6 +27,23 @@ BLOCKED = [
     ["--thermalset", "0", "80", "90"],
     ["--thermalset=0"],
     ["--versions", "--dump-ec-flash=out.bin"],
+    # Found in the real 0.6.7 --help (tests/real_output/fedora/help.txt).
+    ["--flash-full-ec", "fw.bin"],
+    ["--flash-stm32-kbd=kbd.hex"],
+    ["--stm32-kbd-erase", "--force"],
+    ["--stm32-kbd-reset"],
+    ["--stm32-kbd-identify"],
+    ["--host-command", "0x0002", "0"],
+    ["--smartbattery-auth"],
+    ["--dump=out.bmp"],
+    ["--dump-gpu-descriptor-file", "out.bin"],
+    ["--pd-addrs", "1", "2", "3"],
+    ["--pd-ports", "1", "2", "3"],
+    ["--force"],
+    ["-f"],
+    ["--versions", "-vf"],
+    # Any future flashing flag.
+    ["--flash-something-new=x.bin"],
 ]
 
 ALLOWED = [
@@ -37,6 +56,9 @@ ALLOWED = [
     ["--console", "recent"],
     # A value that merely contains a forbidden word is not a flag.
     ["--driver", "flash-ec"],
+    ["--stm32-kbd-info"],
+    ["-vv"],
+    ["-h"],
 ]
 
 
@@ -119,6 +141,93 @@ def test_wrapper_allows_every_flag_the_app_sends():
 def test_wrapper_allows_nothing_forbidden():
     clash = {f for f in _wrapper_allowed() if f in FORBIDDEN_FLAGS or f.startswith("flash")}
     assert not clash, sorted(clash)
+
+
+REAL_HELP = ROOT / "tests" / "real_output" / "fedora" / "help.txt"
+
+# Real flags that are neither forbidden nor in the wrapper, each reviewed
+# against framework_tool 0.6.7's own help text. They stay usable from the
+# Advanced page when the app itself is root, and the pkexec wrapper refuses
+# them with a clear message. A new flag in a future capture fails
+# test_every_real_flag_is_classified until it is added here, to the wrapper,
+# or to FORBIDDEN_FLAGS.
+REVIEWED_NOT_IN_WRAPPER = {
+    "quiet", "device", "compare-version", "smartbattery", "pdports-chromebook", "info",
+    "meinfo", "pd-bin", "ec-bin", "capsule", "h2o-capsule", "stm32-kbd-info",
+    "stm32-kbd-fn-lock", "sysinfo", "uptimeinfo", "s0ix-counter", "hello", "protoinfo",
+    "switches", "port80read", "panicinfo", "hash", "test", "test-retimer", "boardid",
+    "dry-run", "validate-gpu-descriptor-file", "nvidia",
+}
+
+
+def test_every_real_flag_is_classified():
+    from framework_system_tool.parsers import parse_help_flags
+    real = parse_help_flags(REAL_HELP.read_text(encoding="utf-8"))
+    unclassified = {
+        f for f in real
+        if f not in _wrapper_allowed() and f not in REVIEWED_NOT_IN_WRAPPER
+        and forbidden_flag([f"--{f}"]) is None
+    }
+    assert not unclassified, f"review and classify: {sorted(unclassified)}"
+
+
+def test_reviewed_flags_are_real_and_not_forbidden():
+    from framework_system_tool.parsers import parse_help_flags
+    real = parse_help_flags(REAL_HELP.read_text(encoding="utf-8"))
+    assert real >= REVIEWED_NOT_IN_WRAPPER, sorted(REVIEWED_NOT_IN_WRAPPER - real)
+    clash = {f for f in REVIEWED_NOT_IN_WRAPPER if forbidden_flag([f"--{f}"])}
+    assert not clash, sorted(clash)
+
+
+def test_app_wrapper_list_matches_the_wrapper():
+    from framework_system_tool.fwtool import WRAPPER_FLAGS
+    assert set(WRAPPER_FLAGS) == _wrapper_allowed(), (
+        sorted(set(WRAPPER_FLAGS) ^ _wrapper_allowed())
+    )
+
+
+def _pkexec_tool(monkey_wrapper: Path) -> FrameworkTool:
+    from framework_system_tool import fwtool
+    tool = _tool()
+    tool.config.set("privilege_helper", "pkexec")
+    fwtool.PRIVILEGED_WRAPPER = str(monkey_wrapper)
+    fwtool.is_elevated = lambda: False
+    return tool
+
+
+def test_pkexec_path_refuses_what_the_wrapper_refuses_before_spawning():
+    import tempfile
+    from framework_system_tool import fwtool
+    saved = (fwtool.PRIVILEGED_WRAPPER, fwtool.is_elevated, fwtool.subprocess.Popen, fwtool.IS_WINDOWS)
+
+    def no_spawn(*a, **k):
+        raise AssertionError(f"spawned {a[0] if a else k}")
+
+    # A refusal must happen before anything runs. Never let this test start a
+    # real pkexec, which would raise a password dialog on the desktop.
+    fwtool.subprocess.Popen = no_spawn
+    # The pkexec helper is Linux only; on a Windows runner model Linux.
+    fwtool.IS_WINDOWS = False
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = Path(tmp) / "wrapper"
+        fake.write_text("#!/bin/sh\nexit 0\n")
+        try:
+            tool = _pkexec_tool(fake)
+            for args in (["--info"], ["--test"], ["-t"], ["--versions", "--sysinfo"]):
+                result = tool.run(args)
+                assert result.returncode == -1 and "pkexec wrapper" in (result.error or ""), (args, result)
+            # Allowed flags still go through the wrapper.
+            cmd = tool._command(["--power", "-vv"], use_driver=False, privileged=True)
+            assert cmd == ["pkexec", str(fake), "--power", "-vv"], cmd
+        finally:
+            fwtool.PRIVILEGED_WRAPPER, fwtool.is_elevated, fwtool.subprocess.Popen, fwtool.IS_WINDOWS = saved
+
+
+def test_advanced_suggestions_all_pass_the_wrapper():
+    from framework_system_tool.fwtool import wrapper_refusal
+    from framework_system_tool.pages.advanced import SUGGESTIONS
+    refused = {s: wrapper_refusal(s.split()) for s in SUGGESTIONS if wrapper_refusal(s.split())}
+    assert not refused, refused
 
 
 def _run_wrapper(*args: str) -> int:
