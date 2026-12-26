@@ -1,0 +1,2 @@
+Fingerprint LED Brightness
+  Brightness: 55%

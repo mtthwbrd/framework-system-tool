@@ -1,0 +1,7 @@
+  local_f75303@4d: 43 C
+  cpu_f75303@4d:   40 C
+  ddr_f75303@4d:   39 C
+  cpu@4c:          59 C
+  APU Fan:         2580 RPM
+  AP Throttle Status
+    Unknown

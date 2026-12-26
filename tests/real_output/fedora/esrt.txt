@@ -1,0 +1,13 @@
+ESRT Table
+  ResourceCount:        1
+  ResourceCountMax:     1
+  ResourceVersion:      1
+ESRT Entry 0
+  GUID:                 B5F7DCC1-568C-50F8-A4DD-E39D1F93FDA1
+  GUID:                 Amd13Ryzen7040Bios
+  Type:                 SystemFirmware
+  Version:              0x314 (788)
+  Min FW Version:       0x306 (774)
+  Capsule Flags:        0x0
+  Last Attempt Version: 0x0 (0)
+  Last Attempt Status:  Success

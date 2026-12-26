@@ -1,0 +1,4 @@
+[ERROR] EC Response Code: InvalidCommand
+[ERROR] EC Response Code: InvalidCommand
+[ERROR] EC Response Code: InvalidCommand
+[ERROR] EC Response Code: InvalidCommand

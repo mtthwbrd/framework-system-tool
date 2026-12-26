@@ -1,0 +1,3 @@
+Privacy Slider (Black = Device Connected; Red = Device Disconnected)
+  Microphone:  Disconnected
+  Camera:      Disconnected

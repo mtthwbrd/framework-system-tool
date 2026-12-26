@@ -1,0 +1,26 @@
+Battery Cutoff:     Unknown
+Charger Status
+  AC is:            not connected
+  Charger Voltage:  15024mV
+  Charger Current:  0mA
+                    0.00C
+  Chg Input Current:384mA
+  Battery SoC:      62%
+Battery Status
+  AC is:            not connected
+  Battery is:       connected
+  Battery LFCC:     3321 mAh (Last Full Charge Capacity)
+  Battery Capacity: 2059 mAh
+                    30.926 Wh
+  Charge level:     61%
+  Manufacturer:     NVT
+  Model Number:     FRANGWA
+  Serial Number:    REDACTED
+  Battery Type:     LION
+  Present Voltage:  15.20 V
+  Present Rate:     1170 mA
+  Design Capacity:  3915 mAh
+                    60.604 Wh
+  Design Voltage:   15.480 V
+  Cycle Count:      407
+  Battery discharging

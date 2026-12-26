@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .compat import IS_WINDOWS, no_window_kwargs
 from .config import Config, bundle_dir
-from .parsers import parse_help_flags
+from .parsers import ec_error, output_failed, parse_help_flags, tool_version
 
 log = logging.getLogger(__name__)
 
@@ -246,7 +246,13 @@ class Result:
 
     @property
     def ok(self) -> bool:
-        return self.error is None and self.returncode == 0
+        # framework_tool exits 0 after an EC refusal and prints "[ERROR] ...".
+        return self.error is None and self.returncode == 0 and not output_failed(self.stdout + "\n" + self.stderr)
+
+    @property
+    def ec_error(self) -> str | None:
+        """The first "[ERROR]" message framework_tool printed, if any."""
+        return ec_error(self.stdout) or ec_error(self.stderr)
 
     @property
     def text(self) -> str:
@@ -302,7 +308,7 @@ class FrameworkTool:
         self.probe_error = "" if self.flags else f"Could not read capabilities: {help_result.text[:200]}"
 
         version_result = self.run(["--version"], timeout=15, use_driver=False, privileged=False)
-        self.version = version_result.text.strip().splitlines()[0] if version_result.text.strip() else ""
+        self.version = tool_version(version_result.text)
 
     def _check_privilege_setup(self) -> str:
         if IS_WINDOWS or self.config.get("privilege_helper") != "pkexec":

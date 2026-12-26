@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from ..fwtool import Result
-from ..parsers import find, flatten, parse_outline, parse_privacy, percent
+from ..parsers import find, flatten, parse_outline, parse_privacy, percent, privacy_engaged
 from ..widgets import KeyValueGrid
 from .base import Page
 
@@ -107,9 +107,15 @@ class ControlsPage(Page):
         input_flags = [f for f in ("tablet-mode", "touchscreen-enable", "inputdeck-mode") if self.supports(f)]
         if input_flags:
             inputs = self.stacked_card("Input hardware")
+            self._inputs_card = inputs
+            # Rows that only exist on one board, hidden once the board is known.
+            self._board_rows: list[tuple[ttk.Frame, int]] = []
 
             if "tablet-mode" in input_flags:
-                row = ttk.Frame(inputs.content, style="Card.TFrame")
+                box = ttk.Frame(inputs.content, style="Card.TFrame")
+                box.pack(fill="x")
+                self._board_rows.append((box, 12))
+                row = ttk.Frame(box, style="Card.TFrame")
                 row.pack(fill="x", pady=(0, 10))
                 ttk.Label(row, text="Tablet mode", style="Key.TLabel", width=16, anchor="w").pack(side="left")
                 self.tablet_mode = ttk.Combobox(row, values=TABLET_MODES, state="readonly", width=12)
@@ -124,13 +130,16 @@ class ControlsPage(Page):
                     ),
                 ).pack(side="left")
                 ttk.Label(
-                    inputs.content,
+                    box,
                     text="Overrides the hall sensor and accelerometer rather than following them.",
                     style="Muted.TLabel",
                 ).pack(anchor="w", pady=(0, 10))
 
             if "touchscreen-enable" in input_flags:
-                row = ttk.Frame(inputs.content, style="Card.TFrame")
+                box = ttk.Frame(inputs.content, style="Card.TFrame")
+                box.pack(fill="x")
+                self._board_rows.append((box, 12))
+                row = ttk.Frame(box, style="Card.TFrame")
                 row.pack(fill="x", pady=(0, 10))
                 ttk.Label(row, text="Touchscreen", style="Key.TLabel", width=16, anchor="w").pack(side="left")
                 ttk.Button(
@@ -147,6 +156,7 @@ class ControlsPage(Page):
                 ).pack(side="left")
 
             if "inputdeck-mode" in input_flags:
+                self._has_inputdeck_mode = True
                 row = ttk.Frame(inputs.content, style="Card.TFrame")
                 row.pack(fill="x")
                 ttk.Label(row, text="Input deck power", style="Key.TLabel", width=16, anchor="w").pack(side="left")
@@ -197,7 +207,25 @@ class ControlsPage(Page):
 
     # -- reads
 
+    _inputs_card = None
+    _board_rows: list = []
+    _has_inputdeck_mode = False
+
+    def _apply_board(self) -> None:
+        """Hide tablet mode and touchscreen, which only a Laptop 12 has."""
+        size = self.app.board_size
+        if size is None or not self._board_rows:
+            return
+        for box, board in self._board_rows:
+            if board != size:
+                box.pack_forget()
+        self._board_rows = [(b, n) for b, n in self._board_rows if n == size]
+        if self._inputs_card is not None and not self._board_rows and not self._has_inputdeck_mode:
+            self.remove_card(self._inputs_card)
+            self._inputs_card = None
+
     def refresh_slow(self) -> None:
+        self._apply_board()
         if self.privacy_grid is not None:
             self.submit("controls:privacy", ["--privacy"], self._on_privacy)
         if self.kb_var is not None:
@@ -217,12 +245,13 @@ class ControlsPage(Page):
             if value is None:
                 self.privacy_grid.set(key, "Not reported", style="Muted.TLabel")
                 continue
-            enabled = "off" not in value.lower() and "disabl" not in value.lower()
-            self.privacy_grid.set(
-                key,
-                value.capitalize(),
-                style="Ok.TLabel" if enabled else "Warn.TLabel",
-            )
+            engaged = privacy_engaged(value)
+            if engaged is None:
+                self.privacy_grid.set(key, value.capitalize())
+            elif engaged:
+                self.privacy_grid.set(key, "Cut off by the privacy switch", style="Warn.TLabel")
+            else:
+                self.privacy_grid.set(key, "Available", style="Ok.TLabel")
 
     def _on_kblight(self, result: Result) -> None:
         if not result.ok:

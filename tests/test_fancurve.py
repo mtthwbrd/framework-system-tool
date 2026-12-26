@@ -261,6 +261,27 @@ def test_failed_duty_write_is_not_believed():
     assert ec.fans == 70 and c.last_duty == 70, (ec.fans, c.last_duty)
 
 
+def test_duty_write_answered_with_ec_error_is_not_believed():
+    """Real framework_tool prints "[ERROR] ..." and still exits 0 when the EC
+    refuses a command (seen on hardware with --pdports and --expansion-bay).
+    Uses the real Result, so this fails if Result.ok trusts the exit code."""
+    from framework_system_tool.fwtool import Result
+    ec = FakeEC(cpu=75)
+    c = make(ec)
+    c.start(now=1000)
+    refused = Result(("--fansetduty", "70"), 0, "[ERROR] EC Response Code: InvalidCommand\n", "", 0.0)
+    original = ec.execute
+
+    def execute(count=None):
+        original(count)
+        ec.done = [(cb, refused if getattr(r, "ok", True) and ec.log[-1].startswith("--fansetduty") else r)
+                   for cb, r in ec.done]
+
+    ec.execute = execute
+    run_one_cycle(c, ec, 1005)
+    assert c.last_duty is None, c.last_duty
+
+
 def test_two_failed_duty_writes_restore_auto():
     ec = FakeEC(cpu=75)
     c = make(ec)

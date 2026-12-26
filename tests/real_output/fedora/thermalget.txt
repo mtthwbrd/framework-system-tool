@@ -1,0 +1,6 @@
+sensor  warn  high  halt   fan_off fan_max   name
+  0       70    80    120     40      70     local_f75303@4d
+  1       70    80    120     46      54     cpu_f75303@4d
+  2       70    80    120    128     128     ddr_f75303@4d
+  3      108   115    127    103     105     cpu@4c
+(all temps in degrees Celsius)

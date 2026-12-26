@@ -72,8 +72,10 @@ check("first sensor", rows[0], "local_f75397@4c")
 # Controls
 app.show("ControlsPage"); settle(3)
 ct = app._pages["ControlsPage"]
-check("camera", ct.privacy_grid._rows["Camera"].cget("text"), "On")
-check("mic",    ct.privacy_grid._rows["Microphone"].cget("text"), "Off")
+# Mock wording "Camera Switch: On / Microphone Switch: Off" (EXAMPLES.md):
+# Off means the privacy switch has cut the device off.
+check("camera", ct.privacy_grid._rows["Camera"].cget("text"), "Available")
+check("mic",    ct.privacy_grid._rows["Microphone"].cget("text"), "Cut off by the privacy switch")
 check("kblight", ct.kb_label.cget("text"), "5%")
 check("fp",      ct.fp_grid._rows["Brightness"].cget("text"), "55%")
 
