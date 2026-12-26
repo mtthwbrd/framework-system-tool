@@ -216,8 +216,14 @@ def test_pkexec_path_refuses_what_the_wrapper_refuses_before_spawning():
             for args in (["--info"], ["--test"], ["-t"], ["--versions", "--sysinfo"]):
                 result = tool.run(args)
                 assert result.returncode == -1 and "pkexec wrapper" in (result.error or ""), (args, result)
-            # Allowed flags still go through the wrapper.
-            cmd = tool._command(["--power", "-vv"], use_driver=False, privileged=True)
+            # Allowed flags still go through the wrapper, when the tool in use
+            # is the system copy it runs.
+            saved_paths = fwtool.SYSTEM_TOOL_PATHS
+            fwtool.SYSTEM_TOOL_PATHS = (str(tool.path),)
+            try:
+                cmd = tool._command(["--power", "-vv"], use_driver=False, privileged=True)
+            finally:
+                fwtool.SYSTEM_TOOL_PATHS = saved_paths
             assert cmd == ["pkexec", str(fake), "--power", "-vv"], cmd
         finally:
             fwtool.PRIVILEGED_WRAPPER, fwtool.is_elevated, fwtool.subprocess.Popen, fwtool.IS_WINDOWS = saved
@@ -255,6 +261,278 @@ def test_wrapper_passes_allowed_flags_to_the_tool():
     for args in (["--help"], ["--driver", "cros-ec", "--help"], ["-vv", "--help"]):
         assert _run_wrapper(*args) != 64, args
 
+
+
+# --- Timeouts through pkexec ---------------------------------------------------
+# A pkexec child runs as root and cannot be killed by the app. Abandoning it
+# released the EC lock while the root process was still talking to the EC,
+# so the next call overlapped it. Found on hardware: --stylus-battery hangs
+# for the wrapper's full 30 s on a Laptop 13.
+
+
+def test_wrapper_time_limit_matches_the_app():
+    from framework_system_tool.fwtool import WRAPPER_KILL_AFTER, WRAPPER_LIMIT
+    text = WRAPPER.read_text(encoding="utf-8")
+    assert f"timeout --kill-after={WRAPPER_KILL_AFTER} {WRAPPER_LIMIT} " in text, (WRAPPER_LIMIT, WRAPPER_KILL_AFTER)
+
+
+class _UnkillableChild:
+    """Stands in for pkexec: kill() is refused, and it exits on its own."""
+
+    def __init__(self, exits_after: float, returncode: int = 124):
+        import time as _t
+        self._t = _t
+        self._end = _t.monotonic() + exits_after
+        self.returncode = None
+        self._rc = returncode
+
+    def kill(self):
+        raise PermissionError("operation not permitted")
+
+    def communicate(self, timeout=None):
+        left = self._end - self._t.monotonic()
+        if timeout is not None and left > timeout:
+            self._t.sleep(timeout)
+            raise subprocess.TimeoutExpired("pkexec", timeout)
+        self._t.sleep(max(0.0, left))
+        self.returncode = self._rc
+        return "", ""
+
+
+def _with_fake_pkexec(child, fn):
+    from framework_system_tool import fwtool
+    saved = (fwtool.subprocess.Popen, fwtool.WRAPPER_LIMIT, fwtool.WRAPPER_KILL_AFTER)
+    fwtool.subprocess.Popen = lambda *a, **k: child
+    fwtool.WRAPPER_LIMIT, fwtool.WRAPPER_KILL_AFTER = 2, 1
+    try:
+        return fn()
+    finally:
+        fwtool.subprocess.Popen, fwtool.WRAPPER_LIMIT, fwtool.WRAPPER_KILL_AFTER = saved
+
+
+def test_timed_out_pkexec_call_keeps_the_lock_until_it_exits():
+    import time
+    tool = _tool()
+    child = _UnkillableChild(exits_after=2.5)
+    started = time.perf_counter()
+    result = _with_fake_pkexec(
+        child, lambda: tool._spawn(["--stylus-battery"], ["pkexec", "/w", "--stylus-battery"], 0.5, started)
+    )
+    took = time.perf_counter() - started
+    # Waited for the child (2.5 s), well past the 0.5 s timeout plus the
+    # 2 s grace that used to apply, and only then gave the result back.
+    assert child.returncode is not None, "child was abandoned while still running"
+    assert took >= 2.4, took
+    assert not result.ok and "timed out" in (result.error or "").lower(), result
+
+
+def test_wrapper_timeout_exit_is_reported_as_a_timeout():
+    import time
+    tool = _tool()
+    child = _UnkillableChild(exits_after=0.1, returncode=124)
+    result = _with_fake_pkexec(
+        child, lambda: tool._spawn(["--stylus-battery"], ["pkexec", "/w", "--stylus-battery"], 10, time.perf_counter())
+    )
+    assert result.returncode == 124 and "timed out" in (result.error or "").lower(), result
+
+
+# --- Which privilege route is in use ----------------------------------------
+# On Linux the app is not root: EC access is through pkexec, or not at all.
+# "" means automatic, which picks pkexec once install.sh has put the wrapper
+# and a root-owned framework_tool in place; "none" never escalates.
+
+
+def _linux_setup(tmp: Path, wrapper: bool = True, system_tool: bool = True):
+    from framework_system_tool import fwtool
+    saved = (fwtool.PRIVILEGED_WRAPPER, fwtool.SYSTEM_TOOL_PATHS, fwtool.IS_WINDOWS, fwtool.is_elevated)
+    w = tmp / "wrapper"
+    t = tmp / "framework_tool"
+    if wrapper:
+        w.write_text("#!/bin/sh\n")
+    if system_tool:
+        t.write_text("")
+        t.chmod(0o755)
+    fwtool.PRIVILEGED_WRAPPER = str(w)
+    fwtool.SYSTEM_TOOL_PATHS = (str(t),)
+    fwtool.IS_WINDOWS = False
+    fwtool.is_elevated = lambda: False
+
+    def restore():
+        fwtool.PRIVILEGED_WRAPPER, fwtool.SYSTEM_TOOL_PATHS, fwtool.IS_WINDOWS, fwtool.is_elevated = saved
+    return restore
+
+
+def _route(helper: str, **setup) -> tuple[str, list]:
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        restore = _linux_setup(Path(tmp), **setup)
+        try:
+            tool = _tool()
+            tool.path = Path(tmp) / "framework_tool"
+            tool.config.set("privilege_helper", helper)
+            tool.privilege_warning = tool._check_privilege_setup()
+            return tool.ec_route(), tool._command(["--power"], use_driver=False, privileged=True)
+        finally:
+            restore()
+
+
+def test_automatic_helper_uses_pkexec_once_installed():
+    route, cmd = _route("")
+    assert route == "pkexec" and cmd[0] == "pkexec", (route, cmd)
+
+
+def test_automatic_helper_without_wrapper_runs_directly():
+    for setup in ({"wrapper": False}, {"system_tool": False}):
+        route, cmd = _route("", **setup)
+        assert route == "" and cmd[0] != "pkexec", (setup, route, cmd)
+
+
+def test_none_never_escalates():
+    route, cmd = _route("none")
+    assert route == "" and cmd[0] != "pkexec", (route, cmd)
+
+
+def test_explicit_pkexec_without_wrapper_has_no_route():
+    route, cmd = _route("pkexec", wrapper=False)
+    assert route == "" and isinstance(cmd, str) and "not installed" in cmd, (route, cmd)
+
+
+def test_root_is_its_own_route():
+    from framework_system_tool import fwtool
+    saved = fwtool.is_elevated
+    fwtool.is_elevated = lambda: True
+    try:
+        assert _tool().ec_route() == ("administrator" if fwtool.IS_WINDOWS else "root")
+    finally:
+        fwtool.is_elevated = saved
+
+
+def test_never_escalates_a_tool_the_wrapper_would_not_run():
+    # The wrapper runs its own copy. A test or user pointing at another
+    # framework_tool (the mock) must never be routed to the real EC.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        restore = _linux_setup(Path(tmp))
+        try:
+            for helper in ("", "pkexec"):
+                tool = _tool()  # the mock, not tmp/framework_tool
+                tool.config.set("privilege_helper", helper)
+                cmd = tool._command(["--charge-limit", "60"], use_driver=False, privileged=True)
+                assert tool.ec_route() == "" and (isinstance(cmd, str) or cmd[0] != "pkexec"), (helper, cmd)
+        finally:
+            restore()
+
+
+def test_refused_pkexec_drops_the_route_until_the_next_probe():
+    import tempfile
+    import time
+    from framework_system_tool import fwtool
+    with tempfile.TemporaryDirectory() as tmp:
+        restore = _linux_setup(Path(tmp))
+        saved_popen = fwtool.subprocess.Popen
+        fwtool.subprocess.Popen = lambda *a, **k: _UnkillableChild(exits_after=0, returncode=126)
+        try:
+            tool = _tool()
+            tool.path = Path(tmp) / "framework_tool"
+            tool.config.set("privilege_helper", "")
+            assert tool.ec_route() == "pkexec"
+            result = tool._spawn(["--power"], ["pkexec", "/w", "--power"], 5, time.perf_counter())
+            assert not result.ok and tool.ec_route() == "", (result, tool.ec_route())
+            tool.pkexec_refused = False  # what probe() resets
+            assert tool.ec_route() == "pkexec"
+        finally:
+            fwtool.subprocess.Popen = saved_popen
+            restore()
+
+
+# --- Discovery when the wrapper is installed ----------------------------------
+# The wrapper runs the first system copy it finds. If discovery picked another
+# (a cargo build on PATH), EC calls would quietly go unescalated.
+
+
+def test_system_tool_paths_match_the_wrapper_order():
+    from framework_system_tool.fwtool import SYSTEM_TOOL_PATHS
+    text = WRAPPER.read_text(encoding="utf-8")
+    block = text.split("for candidate in", 1)[1].split("do", 1)[0]
+    listed = tuple(re.findall(r"(/\S+)", block))
+    assert listed == SYSTEM_TOOL_PATHS, (listed, SYSTEM_TOOL_PATHS)
+
+
+def _discovery_case(tmp: Path, system: list[str], wrapper: bool):
+    """A fake PATH copy plus fake system copies; returns (discovered, wrapper_tool)."""
+    from framework_system_tool import fwtool
+    saved = (fwtool.SYSTEM_TOOL_PATHS, fwtool.PRIVILEGED_WRAPPER, fwtool.IS_WINDOWS, fwtool.shutil.which,
+             fwtool.TOOL_NAMES)
+    on_path = tmp / "cargo" / "framework_tool"
+    on_path.parent.mkdir()
+    on_path.write_text("")
+    paths = []
+    for name in ("usr-bin", "usr-local-bin"):
+        p = tmp / name / "framework_tool"
+        p.parent.mkdir()
+        if name in system:
+            p.write_text("")
+            p.chmod(0o755)
+        paths.append(str(p))
+    w = tmp / "wrapper"
+    if wrapper:
+        w.write_text("")
+    fwtool.SYSTEM_TOOL_PATHS = tuple(paths)
+    fwtool.PRIVILEGED_WRAPPER = str(w)
+    # Model Linux on any runner: Windows looks for framework_tool.exe.
+    fwtool.IS_WINDOWS = False
+    fwtool.TOOL_NAMES = ("framework_tool",)
+    fwtool.shutil.which = lambda name: str(on_path) if name == "framework_tool" else None
+    try:
+        return fwtool.discover(""), fwtool.wrapper_tool(), on_path, paths
+    finally:
+        (fwtool.SYSTEM_TOOL_PATHS, fwtool.PRIVILEGED_WRAPPER, fwtool.IS_WINDOWS, fwtool.shutil.which,
+         fwtool.TOOL_NAMES) = saved
+
+
+def test_discovery_prefers_the_wrappers_tool_once_installed():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        found, wtool, on_path, paths = _discovery_case(Path(tmp), ["usr-local-bin"], wrapper=True)
+        assert wtool == Path(paths[1]) and found == wtool, (found, wtool)
+
+
+def test_wrapper_tool_is_the_first_system_copy():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        found, wtool, on_path, paths = _discovery_case(Path(tmp), ["usr-bin", "usr-local-bin"], wrapper=True)
+        assert wtool == Path(paths[0]) and found == wtool, (found, wtool)
+
+
+def test_discovery_without_wrapper_keeps_path_first():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        found, wtool, on_path, paths = _discovery_case(Path(tmp), ["usr-local-bin"], wrapper=False)
+        assert found == on_path, found
+
+
+def test_a_shadowed_system_copy_is_not_escalated():
+    # /usr/bin wins in the wrapper, so an app pointed at /usr/local/bin
+    # would be escalated to run a different binary.
+    import tempfile
+    from framework_system_tool import fwtool
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        restore = _linux_setup(t)
+        first = t / "first" / "framework_tool"
+        first.parent.mkdir()
+        first.write_text("")
+        first.chmod(0o755)
+        fwtool.SYSTEM_TOOL_PATHS = (str(first), str(t / "framework_tool"))
+        try:
+            tool = _tool()
+            tool.path = t / "framework_tool"
+            tool.config.set("privilege_helper", "")
+            assert tool.ec_route() == "", tool.ec_route()
+            tool.path = first
+            assert tool.ec_route() == "pkexec", tool.ec_route()
+        finally:
+            restore()
 
 # --- The mock as a .py tool path ---------------------------------------------
 # Windows cannot execute a .py file directly (WinError 193), so the GUI tests

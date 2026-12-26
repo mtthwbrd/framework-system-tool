@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from tkinter import ttk
 
-from ..fwtool import Result
+from ..fwtool import BOARD_ONLY_QUERIES, Result, query_applies
 from ..parsers import parse_versions, summarise_error_output
 from ..widgets import KeyValueGrid, OutlineView
 from .base import Page
@@ -107,9 +107,9 @@ class PortsPage(Page):
         ("Intrusion switches", "intrusion", ["--intrusion"], "Chassis open detection"),
     ]
 
-    # Queries for hardware only one board has. Not sent once the board is
-    # known to be another: --stylus-battery hangs for 30 s on a Laptop 13.
-    BOARD_ONLY = {"expansion-bay": 16, "stylus-battery": 12}
+    # Read only when asked: with no stylus paired the EC can take the
+    # wrapper's full 30 s to answer, holding up every other query.
+    ON_DEMAND = {"stylus-battery"}
 
     def build(self) -> None:
         self._views: dict[str, OutlineView] = {}
@@ -121,6 +121,13 @@ class PortsPage(Page):
                 continue
             card = self.stacked_card(title, note)
             self._card_for[flag] = card
+            if flag in self.ON_DEMAND:
+                row = ttk.Frame(card.content, style="Card.TFrame")
+                row.pack(fill="x", pady=(0, 8))
+                ttk.Button(row, text="Read", command=lambda f=flag: self._read(f)).pack(side="left")
+                ttk.Label(
+                    row, text="Can take up to 30 seconds with no stylus paired.", style="Muted.TLabel"
+                ).pack(side="left", padx=(10, 0))
             view = OutlineView(card.content, self.palette, height=9)
             view.pack(fill="both", expand=True)
             self.track_table(view)
@@ -140,8 +147,8 @@ class PortsPage(Page):
         size = self.app.board_size
         if size is None:
             return
-        for flag, board in self.BOARD_ONLY.items():
-            if flag in self._views and board != size:
+        for flag in BOARD_ONLY_QUERIES:
+            if flag in self._views and not query_applies(flag, size):
                 view = self._views.pop(flag)
                 if view in self._tables:
                     self._tables.remove(view)
@@ -149,8 +156,15 @@ class PortsPage(Page):
 
     def refresh_slow(self) -> None:
         self._apply_board()
-        for flag, view in self._views.items():
-            self.submit(f"ports:{flag}", self._args[flag], lambda result, v=view: self._show(v, result))
+        for flag in self._views:
+            if flag not in self.ON_DEMAND:
+                self._read(flag)
+
+    def _read(self, flag: str) -> None:
+        view = self._views.get(flag)
+        if view is None:
+            return
+        self.submit(f"ports:{flag}", self._args[flag], lambda result, v=view: self._show(v, result))
 
     def _show(self, view: OutlineView, result: Result) -> None:
         # "[ERROR] No ... detected" or empty output mean nothing is plugged

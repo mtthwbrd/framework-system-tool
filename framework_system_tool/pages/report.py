@@ -10,7 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from .. import __app_name__, __version__, diagnostics, selfupdate, updates
 from .. import config as config_module
-from ..fwtool import Result
+from ..fwtool import Result, query_applies
 from ..widgets import ConsoleText, KeyValueGrid
 from .base import Page
 
@@ -289,10 +289,12 @@ class ReportPage(Page):
 
         # Only run queries this build actually supports, so the report is not
         # padded with "unrecognised argument" for half its length.
+        # Nor queries for another board's hardware: --stylus-battery hangs
+        # for 30 s on a Laptop 13.
         self._pending = [
             (args, heading)
             for args, heading in diagnostics.QUERIES
-            if self.supports(args[0].lstrip("-"))
+            if self.supports(args[0].lstrip("-")) and query_applies(args[0], self.app.board_size)
         ]
         self._total = len(self._pending)
         self.diag_status.configure(text=f"Running {self._total} queries...")
@@ -333,7 +335,7 @@ class ReportPage(Page):
         self._markdown = diagnostics.build_markdown(
             self._sections,
             str(self.app.tool.path or ""),
-            self.app.elevated,
+            self.app.ec_access,
             redact_serials=self.redact_var.get(),
         )
         self.preview.set_text(self._markdown)
@@ -345,8 +347,8 @@ class ReportPage(Page):
         note = f"{len(self._sections)} sections collected"
         if failed:
             note += f", {failed} returned an error"
-        if not self.app.elevated:
-            note += ". Not elevated, so EC sections are likely empty."
+        if not self.app.ec_access:
+            note += ". No EC access, so EC sections are likely empty."
         self.diag_status.configure(text=note)
 
     def _save(self) -> None:

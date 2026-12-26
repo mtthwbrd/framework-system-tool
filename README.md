@@ -112,15 +112,9 @@ problem in the header, and offers to restart itself elevated on Windows.
 
 On Linux, running the whole GUI as root is the wrong answer: it puts Tk, a
 SQLite database and a network call in a privileged process and leaves
-root-owned files in your config directory. `packaging/linux/install.sh`
-installs a polkit policy and a fixed wrapper instead, so only the
-`framework_tool` call is privileged. Set the privilege helper to `pkexec` in
-Settings afterwards. The policy lets your active desktop session run the
-wrapper without a password; see the comment in the `.policy` file for why
-(an expiring prompt and a fan control loop do not mix) and how to change it.
-install.sh uses pipx where available, and offers to copy a cargo-built
-`framework_tool` into `/usr/local/bin`, because the wrapper deliberately will
-not run a binary from a user-writable folder as root.
+root-owned files in your config directory. Instead only the `framework_tool`
+call is privileged, through pkexec and a fixed wrapper. See "Installing on
+Linux" below.
 
 On a Framework 13 AMD the Windows EC driver arrived with BIOS 3.16 and driver
 bundle 2.05. Below that, `framework_tool` cannot reach the EC on Windows at
@@ -128,6 +122,43 @@ all regardless of elevation.
 
 **Python packages.** `psutil` only. Tkinter ships with CPython on Windows; on
 Fedora install `python3-tkinter`.
+
+## Installing on Linux
+
+From a terminal, in a checkout of this repository:
+
+```
+sudo dnf install python3-tkinter pipx     # Fedora; Debian/Ubuntu: python3-tk pipx
+cargo install --locked framework_tool     # or: sudo dnf install framework-system (Terra)
+packaging/linux/install.sh
+```
+
+The script checks everything it needs first, then asks for your password once
+and does the root steps together:
+
+- a polkit policy and the wrapper `/usr/libexec/framework-system-tool-ec`
+- for a cargo build, a copy of `framework_tool` in `/usr/local/bin`. The
+  wrapper will not run a binary from a user-writable folder as root, and it
+  offers to refresh that copy whenever `~/.cargo/bin` has a different build.
+
+It then installs the app with pipx, adds the menu entry and checks the result.
+EC access then goes through pkexec automatically.
+
+The policy lets your active desktop session run the wrapper without a
+password, because an expiring prompt and a fan control loop do not mix. The
+wrapper only passes the flags this app uses. The comment in the `.policy`
+file explains how to require a password instead.
+
+| Command | What it does |
+|---|---|
+| `install.sh` | Install, or update after `git pull` |
+| `install.sh --check` | Check an existing install, including a read-only pkexec test |
+| `install.sh --dry-run` | Show what would change, change nothing |
+| `install.sh --uninstall` | Remove (settings and history are kept) |
+
+**After a Fedora release upgrade, run `install.sh` again.** The pipx
+environment is tied to the Python version it was made with, and the app will
+not start once that Python is gone.
 
 ## Running from source
 

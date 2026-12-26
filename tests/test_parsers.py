@@ -251,6 +251,15 @@ def test_mock_serves_real_output():
                          capture_output=True, text=True, env=env, timeout=20)
     assert out.stdout == real("console_recent")
 
+
+def test_board_only_queries():
+    from framework_system_tool.fwtool import query_applies
+    assert not query_applies("--stylus-battery", 13)
+    assert query_applies("--stylus-battery", 12)
+    assert not query_applies("expansion-bay", 13) and query_applies("expansion-bay", 16)
+    assert query_applies("--stylus-battery", None)
+    assert query_applies("--power", 13)
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
