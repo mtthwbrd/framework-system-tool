@@ -92,7 +92,7 @@ framework_system_tool/
 packaging/        PyInstaller spec, Inno Setup script, Linux polkit policy and wrapper
 packaging/launch.py  PyInstaller entry point (never point the spec at __main__.py)
 .github/workflows/build.yml  CI; attaches assets and SHA256SUMS to releases
-tests/            nine suites, run_all.py, mock_framework_tool.py, real_output/
+tests/            ten suites, run_all.py, mock_framework_tool.py, real_output/
 ```
 
 ## Rules that must not be broken
