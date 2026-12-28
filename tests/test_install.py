@@ -101,6 +101,16 @@ def test_root_steps_come_before_the_app_install():
     assert out.index("sudo install") < out.index("pipx install"), out
 
 
+def test_icon_goes_in_before_the_menu_entry():
+    # Plasma reads a new menu entry at once; with no icon yet it caches the
+    # miss. The icon folders' mtime is what tells KDE to look again.
+    rc, out, calls = _run("--dry-run", home=_home())
+    if "tkinter is missing" in out:
+        return
+    assert out.index("framework-system-tool.svg") < out.index("framework-system-tool.desktop"), out
+    assert "would run: touch" in out and "/icons" in out, out
+
+
 def test_check_reports_a_missing_install():
     rc, out, calls = _run("--check", home=_home())
     assert rc == 1 and "FAIL  the application is not installed" in out, out

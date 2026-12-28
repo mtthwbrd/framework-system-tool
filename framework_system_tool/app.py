@@ -37,9 +37,18 @@ from .widgets import ConsoleText
 log = logging.getLogger(__name__)
 
 
+# Inside the package, so pip and pipx installs carry it (see pyproject.toml
+# package-data); the PyInstaller spec puts it at the same relative path.
+WINDOW_ICON = Path(__file__).resolve().parent / "assets" / "app.png"
+# Tk capitalises this into the WM_CLASS class, "Framework-system-tool". The
+# Linux menu entry's StartupWMClass must match, or KDE cannot tie the window
+# to the entry and the taskbar shows a generic icon.
+WM_CLASS_NAME = "framework-system-tool"
+
+
 class Application(tk.Tk):
     def __init__(self, config: Config) -> None:
-        super().__init__()
+        super().__init__(className=WM_CLASS_NAME)
         self.settings = config
         # The only switch for network use: github.py asks this before every request.
         github.allowed = lambda: bool(self.settings.get("allow_network"))
@@ -356,19 +365,14 @@ class Application(tk.Tk):
         self.set_status(f"Interface scale now {self.ui_scale:.2f}x. Restart for the cleanest layout.")
 
     def _set_window_icon(self) -> None:
-        from .config import bundle_dir
-
-        for candidate in (
-            bundle_dir() / "assets" / "app.png",
-            Path(__file__).resolve().parent.parent / "packaging" / "app.png",
-        ):
-            if candidate.is_file():
-                try:
-                    self._icon_image = tk.PhotoImage(file=str(candidate))
-                    self.iconphoto(True, self._icon_image)
-                except tk.TclError:
-                    pass
-                return
+        if not WINDOW_ICON.is_file():
+            log.warning("Window icon missing: %s", WINDOW_ICON)
+            return
+        try:
+            self._icon_image = tk.PhotoImage(file=str(WINDOW_ICON))
+            self.iconphoto(True, self._icon_image)
+        except tk.TclError as exc:
+            log.warning("Window icon not loaded: %s", exc)
 
     def _keep_on_screen(self) -> None:
         """A saved position can be off-screen after undocking from a monitor."""

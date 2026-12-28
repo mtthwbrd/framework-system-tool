@@ -155,6 +155,23 @@ check("percentage refusal hides the slider",
       (ct.fp_pct_row.winfo_ismapped(), ct.fp_pct_note.winfo_ismapped()))
 check("refusal explains the level control", "level" in ct.fp_pct_note.cget("text").lower(), ct.fp_pct_note.cget("text"))
 
+# Icons. A pipx or pip install ships only the package, so the window icon
+# must live inside it; KDE ties the window to the menu entry by WM class.
+import tomllib  # noqa: E402
+
+from framework_system_tool import app as app_mod  # noqa: E402
+
+pkg = Path(app_mod.__file__).resolve().parent
+check("window icon set", getattr(app, "_icon_image", None) is not None)
+check("window icon inside the package", app_mod.WINDOW_ICON.is_file() and pkg in app_mod.WINDOW_ICON.parents,
+      app_mod.WINDOW_ICON)
+pyproject = tomllib.loads((HERE.parent / "pyproject.toml").read_text())
+pkg_data = pyproject.get("tool", {}).get("setuptools", {}).get("package-data", {}).get("framework_system_tool", [])
+check("package data includes the icon", any(Path("assets/app.png").match(g) for g in pkg_data), pkg_data)
+entry = (HERE.parent / "packaging" / "linux" / "framework-system-tool.desktop").read_text()
+wm = [ln.split("=", 1)[1] for ln in entry.splitlines() if ln.startswith("StartupWMClass=")]
+check("menu entry names the window class", wm == [app.winfo_class()], (wm, app.winfo_class()))
+
 app.queue.shutdown()
 app.destroy()
 print("\nHOST TESTS PASSED" if not fails else f"\nFAILED: {fails}")
