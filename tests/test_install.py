@@ -111,6 +111,19 @@ def test_icon_goes_in_before_the_menu_entry():
     assert "would run: touch" in out and "/icons" in out, out
 
 
+def test_stale_build_output_is_removed_before_the_app_install():
+    # pip builds in the checkout and reuses build/, so a module deleted from
+    # the repo could still be installed. Only the checkout's own folders go.
+    rc, out, calls = _run("--dry-run", home=_home())
+    if "tkinter is missing" in out:
+        return
+    root = str(SCRIPT.parent.parent.parent)
+    line = next((ln for ln in out.splitlines() if "would run: rm -rf" in ln), "")
+    assert f"{root}/build" in line and f"{root}/framework_system_tool.egg-info" in line, out
+    assert all(arg.startswith(root + "/") for arg in line.split("rm -rf", 1)[1].split()), line
+    assert out.index("would run: rm -rf") < out.index("pipx install"), out
+
+
 def test_check_reports_a_missing_install():
     rc, out, calls = _run("--check", home=_home())
     assert rc == 1 and "FAIL  the application is not installed" in out, out
