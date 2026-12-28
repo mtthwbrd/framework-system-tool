@@ -223,6 +223,9 @@ say "Installing the application"
 # No --system-site-packages: tkinter is part of the standard library, which a
 # venv always sees. --force replaces an earlier install, including one whose
 # Python has gone after a release upgrade.
+# pip builds in the checkout and reuses build/, so a module deleted from the
+# repo could otherwise still be installed. Both folders are build output only.
+run rm -rf "$ROOT/build" "$ROOT/framework_system_tool.egg-info"
 run pipx install --force "$ROOT"
 LAUNCHER="$(pipx environment --value PIPX_BIN_DIR)/framework-system-tool"
 
