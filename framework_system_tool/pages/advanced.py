@@ -8,7 +8,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from .. import __app_name__, theme
+from .. import __app_name__, hidpi, theme
 from .. import config as config_module
 from ..compat import IS_WINDOWS
 from ..fwtool import PRIVILEGED_WRAPPER, Result, forbidden_flag
@@ -309,17 +309,14 @@ class SettingsPage(Page):
         self.scale_box.set("Detect" if not current_scale else f"{current_scale:.2f}")
         self.scale_box.pack(side="left", padx=(0, 10))
         ttk.Button(scale_row, text="Apply", command=self._apply_scale).pack(side="left")
-        ttk.Label(
+        self.scale_note = ttk.Label(
             appearance.content,
-            text=(
-                f"Detected {self.app.ui_scale:.2f}x. Tk does not scale itself, so this is applied "
-                "at startup and when the window moves to a display with different scaling. "
-                "Override it only if detection gets it wrong."
-            ),
+            text=self._scale_text(),
             style="Muted.TLabel",
             wraplength=580,
             justify="left",
-        ).pack(anchor="w", pady=(8, 0))
+        )
+        self.scale_note.pack(anchor="w", pady=(8, 0))
 
         behaviour = self.stacked_card("Behaviour")
         self.confirm_var = tk.BooleanVar(value=bool(self.app.settings.get("confirm_writes")))
@@ -441,12 +438,24 @@ class SettingsPage(Page):
         self.app.settings.save()
         self.app.reprobe(lambda: self.tool_status.configure(text=self._probe_summary()))
 
+    def _scale_text(self) -> str:
+        detected = hidpi.detected_scale()
+        using = self.app.ui_scale
+        text = f"Detected {detected:.2f}x from the desktop"
+        if abs(using - detected) > 0.005:
+            text += f", using {using:.2f}x"
+        return (
+            text + ". Tk does not scale itself, so this is applied at startup. After changing "
+            "the desktop's scale, restart the app. Override it only if detection gets it wrong."
+        )
+
     def _apply_scale(self) -> None:
         chosen = self.scale_box.get()
         value = 0 if chosen == "Detect" else float(chosen)
         self.app.settings.set("ui_scale", value)
         self.app.settings.save()
         self.app.rescale_now()
+        self.scale_note.configure(text=self._scale_text())
 
     def _apply_theme(self) -> None:
         key = self._theme_labels.get(self.theme_box.get(), theme.DEFAULT_THEME)

@@ -16,5 +16,7 @@ File names are the arguments without dashes or `--driver`, which is what
 - `--pdports` and `--expansion-bay` print `[ERROR] ... InvalidCommand`. The
   Laptop 13 has no expansion bay, and this EC does not offer the pdports
   host command.
+- `fp-brightness_55.txt` is the one write: on 26 December this EC answered
+  `--fp-brightness 55` with `InvalidVersion`. It only takes `--fp-led-level`.
 - The battery serial number in `power_vv.txt` is replaced with `REDACTED`.
   The ESRT GUIDs are firmware class IDs, the same on every unit.

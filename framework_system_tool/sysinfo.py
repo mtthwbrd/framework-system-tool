@@ -103,25 +103,33 @@ def memory_summary() -> dict[str, str]:
 
 
 def disk_rows() -> list[tuple[str, ...]]:
-    rows: list[tuple[str, ...]] = []
+    # One row per volume. Btrfs subvolumes (/ and /home on Fedora) and bind
+    # mounts are the same device with the same usage, so list their mount
+    # points together instead of repeating the volume.
+    volumes: dict[tuple, list] = {}
     for part in psutil.disk_partitions(all=False):
         try:
             usage = psutil.disk_usage(part.mountpoint)
         except (PermissionError, OSError):
             # Empty card readers and unmounted volumes raise here.
             continue
-        rows.append(
-            (
-                part.device,
-                part.mountpoint,
-                part.fstype,
-                human_bytes(usage.total),
-                human_bytes(usage.used),
-                human_bytes(usage.free),
-                f"{usage.percent:.0f}%",
-            )
+        key = (part.device, part.fstype, usage.total)
+        if key in volumes:
+            volumes[key][0].append(part.mountpoint)
+        else:
+            volumes[key] = [[part.mountpoint], part, usage]
+    return [
+        (
+            part.device,
+            ", ".join(mounts),
+            part.fstype,
+            human_bytes(usage.total),
+            human_bytes(usage.used),
+            human_bytes(usage.free),
+            f"{usage.percent:.0f}%",
         )
-    return rows
+        for mounts, part, usage in volumes.values()
+    ]
 
 
 # --- Network ----------------------------------------------------------------
@@ -229,6 +237,34 @@ def _powershell_json(command: str, timeout: float = 12.0):
         return None
 
 
+def cpu_model(cpuinfo: Path = Path("/proc/cpuinfo")) -> str:
+    """The processor's marketing name.
+
+    platform.processor() is empty on Linux and only "AMD64 Family 25 ..." on
+    Windows, so read /proc/cpuinfo or the registry instead.
+    """
+    if IS_WINDOWS:
+        try:
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+            ) as key:
+                name = str(winreg.QueryValueEx(key, "ProcessorNameString")[0])
+            if name.strip():
+                return " ".join(name.split())
+        except OSError:
+            pass
+    else:
+        try:
+            for line in cpuinfo.read_text(encoding="utf-8", errors="replace").splitlines():
+                key, _, value = line.partition(":")
+                if key.strip() == "model name" and value.strip():
+                    return " ".join(value.split())
+        except OSError:
+            pass
+    return platform.processor() or platform.uname().machine or "Unknown"
+
+
 def system_summary() -> dict[str, str]:
     uname = platform.uname()
     boot = datetime.fromtimestamp(psutil.boot_time())
@@ -241,7 +277,7 @@ def system_summary() -> dict[str, str]:
         "Build": uname.version,
         "Hostname": uname.node,
         "Architecture": uname.machine,
-        "Processor": uname.processor or platform.processor() or "Unknown",
+        "Processor": cpu_model(),
         "Booted": boot.strftime("%d %b %Y, %H:%M"),
         "Uptime": f"{days}d {hours}h {remainder // 60 % 60}m",
         "Python": platform.python_version(),

@@ -27,6 +27,12 @@ POINTS_PER_INCH = 72.0
 BASELINE_DPI = 96.0
 
 _scale = 1.0
+_detected = 1.0
+
+# Tk on Linux is an X11 client, under XWayland on a Wayland desktop. X
+# reports a fixed 96 DPI there, so the desktop's scale is invisible to
+# winfo_fpixels. KDE and GNOME publish it as Xft.dpi instead.
+IS_LINUX_X = platform.system() == "Linux"
 
 
 def enable_dpi_awareness() -> None:
@@ -65,14 +71,54 @@ def measure_dpi(widget) -> float:
         return BASELINE_DPI
 
 
+def read_xresources() -> str:
+    """The X resource database, or "" if xrdb is missing or fails."""
+    import subprocess
+    try:
+        return subprocess.run(
+            ["xrdb", "-query"], capture_output=True, text=True, timeout=2, check=False
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def xft_dpi(resources: str) -> float | None:
+    """Xft.dpi from `xrdb -query` output, if present and sensible."""
+    for line in resources.splitlines():
+        key, _, value = line.partition(":")
+        if key.strip() == "Xft.dpi":
+            try:
+                dpi = float(value.strip())
+            except ValueError:
+                return None
+            return dpi if 48 <= dpi <= 480 else None
+    return None
+
+
+def detect_dpi(root) -> float:
+    """The desktop's DPI: Xft.dpi on Linux when set, else what Tk measures."""
+    if IS_LINUX_X:
+        dpi = xft_dpi(read_xresources())
+        if dpi:
+            return dpi
+    return measure_dpi(root)
+
+
+def detected_scale() -> float:
+    """The scale detection found, whether or not an override is in use."""
+    return _detected
+
+
 def apply_scaling(root, override: float | None = None) -> float:
     """Set Tk's scaling factor and return the resulting UI scale.
 
     Returns the multiplier against a 96 DPI baseline, which is what px() uses.
     """
-    global _scale
+    global _scale, _detected
 
-    dpi = BASELINE_DPI * override if override and override > 0 else measure_dpi(root)
+    detected = detect_dpi(root)
+    _detected = max(1.0, min(4.0, detected / BASELINE_DPI))
+    dpi = BASELINE_DPI * override if override and override > 0 else detected
 
     # Below about 1.1 the difference is not worth the rounding artefacts, and
     # above 4 something has gone wrong with the reported DPI.
