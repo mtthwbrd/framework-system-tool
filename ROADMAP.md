@@ -3,7 +3,7 @@
 Read this at the start of each session. Tick items as they land on main.
 Stop at the end of each phase for Matt to check.
 
-Working rules: one branch per change; ruff and all seven test suites
+Working rules: one branch per change; ruff and all test suites
 (`tests/run_all.py`) before pushing, on the desktop so the GUI suites run;
 merge only with CI green on both platforms. Real output that breaks a
 parser goes to `tests/real_output/`, into the mock and a failing test, then
@@ -70,9 +70,19 @@ simplify, security-review) of the whole repo; IDs refer to that report.
 
 ## Phase 4: Fedora
 
-- [ ] Phase 2 captures under `tests/real_output/fedora/`
-- [ ] Run `packaging/linux/install.sh`
-- [ ] pkexec helper works without prompts
+Done ahead of phases 2 and 3, on 25 to 28 Dec. PR numbers from here on are
+this repo's.
+
+- [x] Phase 2 captures under `tests/real_output/fedora/`; Result.ok treats
+      `[ERROR]`-only output as a failure; destructive flags from the real
+      `--help` blocked (PRs #2, #3)
+- [x] Run `packaging/linux/install.sh`: rewritten with root steps first,
+      `--check`, `--dry-run` and `--uninstall` (PR #6, landed by #7)
+- [x] pkexec helper works without prompts; EC access shown as it is, and
+      only the wrapper's own tool escalated (PR #5, landed by #7)
+- [x] EC lock held until a timed-out pkexec call ends (PR #4, landed by #7)
+- [x] Host pages: live GPU power and clock, CPU model, one row per volume,
+      desktop scale from Xft.dpi, fingerprint LED percentage refusal (PR #8)
 
 ## Phase 5: Fan curve trial (Matt watching)
 
@@ -87,12 +97,6 @@ simplify, security-review) of the whole repo; IDs refer to that report.
 
 ## Parked
 
-- `--stylus-battery` hung until the 25 s timeout on the 16 Dec real run
-  (old log, 125% scaling). Look at it in phase 2: probably should not be
-  polled, or needs a short timeout, on a machine with no stylus.
-- `test_smoke.py` uses whichever framework_tool it discovers, so on a real
-  machine it runs real read-only queries. Decide whether to pin it to a
-  missing path or the mock.
 - `build_windows.ps1` defaults to `py -3.12`; this laptop only has 3.13 and
   `python` on PATH resolves to Inkscape's bundled interpreter. Matters only
   for local Windows builds; CI is unaffected.
