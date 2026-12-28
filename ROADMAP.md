@@ -84,6 +84,13 @@ this repo's.
 - [x] Host pages: live GPU power and clock, CPU model, one row per volume,
       desktop scale from Xft.dpi, fingerprint LED percentage refusal (PR #8)
 
+## Release 2.4.0: Fedora on real hardware
+
+- [x] Ticked phase 4 (PR #9); Linux icons in menu, window and taskbar
+      (PR #10); history start-up race (PR #11)
+- [ ] Bump to 2.4.0 (this PR), then Matt publishes `v2.4.0`. Windows is
+      still unverified on real hardware: phases 2 and 3 come next
+
 ## Phase 5: Fan curve trial (Matt watching)
 
 - [ ] Start with the Thermal page open; RPM follows temperature
