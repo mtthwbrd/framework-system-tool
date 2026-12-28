@@ -12,6 +12,12 @@ sensor names differ per board and per firmware and are not known in advance.
 Threading: one writer thread owns the write connection and drains a queue.
 Readers open their own short-lived connection. SQLite objects cannot be shared
 across threads, and this avoids the question entirely.
+
+Only the writer sets the journal mode. WAL is a property of the database
+file, so readers inherit it; switching it needs an exclusive lock, and when
+two connections try at once SQLite refuses one immediately rather than
+waiting. Readers also wait for the writer's set-up, so a fresh database is
+never contended while it is being created.
 """
 
 from __future__ import annotations
@@ -21,12 +27,17 @@ import queue
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
+# Start-up attempts when the file is locked by something else (another
+# instance, or a scanner on Windows), with a growing pause between them.
+OPEN_ATTEMPTS = 5
 
 # Metric naming: dotted namespace, stable prefixes so charts can group by them.
 # EC sensor names are appended verbatim after their prefix.
@@ -80,15 +91,56 @@ class HistoryStore:
     # -- connections
 
     def _connect(self, read_only: bool = False) -> sqlite3.Connection:
+        if read_only:
+            # The writer created the file and set WAL; see the module docstring.
+            conn = sqlite3.connect(str(self.path), timeout=5.0)
+            conn.execute("PRAGMA query_only=ON")
+            return conn
         self.path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.path), timeout=5.0)
-        # WAL lets a reader work while the writer thread is mid-transaction,
-        # which is the whole point of splitting them.
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        if read_only:
-            conn.execute("PRAGMA query_only=ON")
+        try:
+            # WAL lets a reader work while the writer thread is mid-transaction,
+            # which is the whole point of splitting them.
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.Error:
+            conn.close()
+            raise
         return conn
+
+    @contextmanager
+    def _reader(self) -> Iterator[sqlite3.Connection]:
+        """A read-only connection, once the writer has set the database up.
+
+        Never waits: readers run on the Tk thread, so before set-up finishes
+        this raises sqlite3.Error like any other failed read, and each
+        caller's existing error path returns nothing yet.
+        """
+        if not self._ready.is_set():
+            raise sqlite3.OperationalError("history is starting")
+        if self._error is not None:
+            raise sqlite3.OperationalError(self._error)
+        conn = self._connect(read_only=True)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def _open_writer(self) -> sqlite3.Connection:
+        for attempt in range(1, OPEN_ATTEMPTS + 1):
+            conn = None
+            try:
+                conn = self._connect()
+                self._migrate(conn)
+                return conn
+            except sqlite3.OperationalError as exc:
+                if conn is not None:
+                    conn.close()
+                if "locked" not in str(exc) or attempt == OPEN_ATTEMPTS:
+                    raise
+                log.info("History database locked, retrying (%d of %d)", attempt, OPEN_ATTEMPTS)
+                time.sleep(0.2 * attempt)
+        raise AssertionError("unreachable")
 
     def _migrate(self, conn: sqlite3.Connection) -> None:
         conn.executescript(
@@ -115,10 +167,11 @@ class HistoryStore:
 
     def _run(self) -> None:
         try:
-            conn = self._connect()
-            self._migrate(conn)
+            conn = self._open_writer()
             self._prune(conn)
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, OSError) as exc:
+            # OSError too: an uncreatable folder used to kill this thread
+            # without an error, and available then reported True.
             self._error = str(exc)
             log.warning("History disabled: %s", exc)
             self._ready.set()
@@ -222,18 +275,13 @@ class HistoryStore:
     def metrics(self, since_days: int = 365) -> list[str]:
         cutoff = int(time.time()) - since_days * 86400
         try:
-            conn = self._connect(read_only=True)
-        except sqlite3.Error:
-            return []
-        try:
-            rows = conn.execute(
-                "SELECT DISTINCT metric FROM samples WHERE ts >= ? ORDER BY metric", (cutoff,)
-            ).fetchall()
+            with self._reader() as conn:
+                rows = conn.execute(
+                    "SELECT DISTINCT metric FROM samples WHERE ts >= ? ORDER BY metric", (cutoff,)
+                ).fetchall()
             return [r[0] for r in rows]
         except sqlite3.Error:
             return []
-        finally:
-            conn.close()
 
     def series(
         self,
@@ -254,40 +302,30 @@ class HistoryStore:
         func = {"avg": "AVG", "min": "MIN", "max": "MAX"}.get(aggregate, "AVG")
 
         try:
-            conn = self._connect(read_only=True)
-        except sqlite3.Error:
-            return Series(metric, [])
-        try:
-            rows = conn.execute(
-                f"""
-                SELECT (ts / ?) * ? AS bucket, {func}(value)
-                FROM samples
-                WHERE metric = ? AND ts >= ? AND ts <= ?
-                GROUP BY bucket
-                ORDER BY bucket
-                """,
-                (width, width, metric, start, end),
-            ).fetchall()
+            with self._reader() as conn:
+                rows = conn.execute(
+                    f"""
+                    SELECT (ts / ?) * ? AS bucket, {func}(value)
+                    FROM samples
+                    WHERE metric = ? AND ts >= ? AND ts <= ?
+                    GROUP BY bucket
+                    ORDER BY bucket
+                    """,
+                    (width, width, metric, start, end),
+                ).fetchall()
             return Series(metric, [(float(t), float(v)) for t, v in rows])
         except sqlite3.Error as exc:
             log.debug("History read failed: %s", exc)
             return Series(metric, [])
-        finally:
-            conn.close()
 
     def stats(self) -> dict[str, str]:
         try:
-            conn = self._connect(read_only=True)
+            with self._reader() as conn:
+                count = conn.execute("SELECT COUNT(*) FROM samples").fetchone()[0]
+                span = conn.execute("SELECT MIN(ts), MAX(ts) FROM samples").fetchone()
+                metrics = conn.execute("SELECT COUNT(DISTINCT metric) FROM samples").fetchone()[0]
         except sqlite3.Error as exc:
             return {"Status": f"Unavailable: {exc}"}
-        try:
-            count = conn.execute("SELECT COUNT(*) FROM samples").fetchone()[0]
-            span = conn.execute("SELECT MIN(ts), MAX(ts) FROM samples").fetchone()
-            metrics = conn.execute("SELECT COUNT(DISTINCT metric) FROM samples").fetchone()[0]
-        except sqlite3.Error as exc:
-            return {"Status": f"Unavailable: {exc}"}
-        finally:
-            conn.close()
 
         info = {
             "Samples": f"{count:,}",
@@ -313,9 +351,8 @@ class HistoryStore:
 
         end = int(time.time())
         start = end - int(hours * 3600)
-        conn = self._connect(read_only=True)
         written = 0
-        try:
+        with self._reader() as conn:
             rows = conn.execute(
                 "SELECT ts, metric, value FROM samples WHERE ts >= ? ORDER BY ts", (start,)
             )
@@ -327,8 +364,6 @@ class HistoryStore:
                         [time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts)), ts, metric, value]
                     )
                     written += 1
-        finally:
-            conn.close()
         return written
 
     def clear(self) -> None:
@@ -344,4 +379,8 @@ class HistoryStore:
 
     def shutdown(self) -> None:
         self._stop.set()
+        try:
+            self._queue.put_nowait(None)  # wake the writer now, not at its next poll
+        except queue.Full:
+            pass
         self._writer.join(timeout=3.0)
