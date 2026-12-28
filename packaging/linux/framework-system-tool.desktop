@@ -9,3 +9,4 @@ Terminal=false
 Categories=System;Monitor;Settings;HardwareSettings;
 Keywords=framework;laptop;battery;fan;firmware;embedded controller;
 StartupNotify=true
+StartupWMClass=Framework-system-tool

@@ -43,6 +43,10 @@ version = { attr = "framework_system_tool.__version__" }
 [tool.setuptools.packages.find]
 include = ["framework_system_tool*"]
 
+[tool.setuptools.package-data]
+# The window icon; app.WINDOW_ICON loads it from inside the package.
+framework_system_tool = ["assets/*.png"]
+
 [tool.setuptools.data-files]
 # Only used by a system-wide pip install; install.sh handles the normal case.
 "share/applications" = ["packaging/linux/framework-system-tool.desktop"]

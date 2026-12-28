@@ -75,7 +75,7 @@ a = Analysis(
     [str(SPEC_DIR / "launch.py")],
     pathex=[str(ROOT)],
     binaries=binaries,
-    datas=[(str(SPEC_DIR / "app.png"), "assets")],
+    datas=[(str(ROOT / "framework_system_tool" / "assets" / "app.png"), "framework_system_tool/assets")],
     hiddenimports=["psutil", "sqlite3"],
     hookspath=[],
     runtime_hooks=[],

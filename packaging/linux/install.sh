@@ -163,6 +163,7 @@ fi
 if [[ $MODE == uninstall ]]; then
     say "Removing"
     run rm -f "$DESKTOP_DIR/framework-system-tool.desktop" "$ICON_DIR/framework-system-tool.svg"
+    run touch "$DATA/icons/hicolor" 2>/dev/null || true
     run sudo rm -f "$POLICY" "$WRAPPER"
     if command -v pipx >/dev/null 2>&1; then
         run pipx uninstall framework-system-tool || true
@@ -227,6 +228,10 @@ LAUNCHER="$(pipx environment --value PIPX_BIN_DIR)/framework-system-tool"
 
 say "Installing the desktop entry"
 run mkdir -p "$DESKTOP_DIR" "$ICON_DIR"
+# Icon first: Plasma reads a new entry straight away and caches a missing
+# icon. Touching the icon folders is what makes KDE's icon cache look again.
+run install -m 644 "$ROOT/packaging/app.svg" "$ICON_DIR/framework-system-tool.svg"
+run touch "$DATA/icons" "$DATA/icons/hicolor"
 # Absolute Exec path: ~/.local/bin is not reliably on the desktop session's
 # PATH, so a bare command name can leave the launcher doing nothing.
 if (( DRY )); then
@@ -236,7 +241,6 @@ else
         > "$DESKTOP_DIR/framework-system-tool.desktop"
     chmod 644 "$DESKTOP_DIR/framework-system-tool.desktop"
 fi
-run install -m 644 "$ROOT/packaging/app.svg" "$ICON_DIR/framework-system-tool.svg"
 if command -v update-desktop-database >/dev/null; then
     run update-desktop-database "$DESKTOP_DIR" || true
 fi
