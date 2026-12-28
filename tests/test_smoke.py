@@ -13,6 +13,11 @@ from framework_system_tool import theme
 
 cfg = Config()
 assert str(cfg.path).startswith(CFG), f"config escaped the temp dir: {cfg.path}"
+# Never the installed framework_tool: with the pkexec wrapper in place it
+# would read the real EC, and unprivileged it hangs on --stylus-battery.
+from pathlib import Path  # noqa: E402
+cfg.set("tool_path", str(Path(__file__).resolve().parent / "mock_framework_tool.py"))
+cfg.set("privilege_helper", "none")
 cfg.set("slow_interval", 0)   # no background EC polling during the test
 cfg.set("fast_interval", 1)
 

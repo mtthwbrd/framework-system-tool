@@ -224,9 +224,31 @@ def launch_command(path: Path) -> list[str]:
     return [str(path)]
 
 
+def wrapper_tool() -> Path | None:
+    """The framework_tool the Linux wrapper would run: the first system copy."""
+    if IS_WINDOWS:
+        return None
+    for p in SYSTEM_TOOL_PATHS:
+        try:
+            # The wrapper tests -x, so a non-executable file is skipped there too.
+            if Path(p).is_file() and os.access(p, os.X_OK):
+                return Path(p)
+        except OSError:
+            continue
+    return None
+
+
 def candidate_paths() -> list[Path]:
     """Every plausible location for framework_tool, in priority order."""
     out: list[Path] = []
+
+    # Once the wrapper is installed, the copy it runs comes first. A cargo
+    # build earlier on PATH would otherwise win, and EC calls through it
+    # are never escalated.
+    if not IS_WINDOWS and Path(PRIVILEGED_WRAPPER).is_file():
+        chosen = wrapper_tool()
+        if chosen:
+            out.append(chosen)
 
     for name in TOOL_NAMES:
         # Bundled with the app. PyInstaller 6 onedir puts bundled binaries in
@@ -319,6 +341,25 @@ class Result:
 
 
 
+# Queries for hardware only one board has, and that board's size. Not sent
+# once the board is known to be another: --stylus-battery hangs for the
+# wrapper's full 30 s on a Laptop 13.
+BOARD_ONLY_QUERIES = {"expansion-bay": 16, "stylus-battery": 12}
+
+
+def query_applies(flag: str, board: int | None) -> bool:
+    """False when flag is for another board. An unknown board allows all."""
+    need = BOARD_ONLY_QUERIES.get(flag.lstrip("-"))
+    return need is None or board is None or board == need
+
+
+# The Linux wrapper's own time limit: `timeout --kill-after=5 30`, as root.
+# test_safety.py checks these against the wrapper.
+WRAPPER_LIMIT = 30
+WRAPPER_KILL_AFTER = 5
+# timeout(1)'s exit code when it stopped the command.
+TIMEOUT_EXIT = 124
+
 # pkexec exit codes: 126 means the user dismissed or failed authentication,
 # 127 means not authorised (or the wrapper was missing).
 PKEXEC_DENIED = {126, 127}
@@ -334,6 +375,9 @@ class FrameworkTool:
         self.flags: set[str] = set()
         self.probe_error: str = ""
         self.privilege_warning: str = ""
+        # Set when pkexec refuses (126/127), so the app stops claiming EC
+        # access it does not have. probe() clears it.
+        self.pkexec_refused = False
         self._lock = threading.Lock()
 
     # -- setup
@@ -350,6 +394,7 @@ class FrameworkTool:
         window was usable.
         """
         self.locate()
+        self.pkexec_refused = False
         self.privilege_warning = self._check_privilege_setup()
         if not self.path:
             self.probe_error = "framework_tool was not found on this system."
@@ -366,8 +411,55 @@ class FrameworkTool:
         version_result = self.run(["--version"], timeout=15, use_driver=False, privileged=False)
         self.version = tool_version(version_result.text)
 
+    def helper(self) -> str:
+        """The privilege helper actually in use: "pkexec", "sudo" or "".
+
+        The setting "" means automatic: pkexec once install.sh has put the
+        wrapper and a root-owned framework_tool in place, otherwise none.
+        "none" never escalates. Nothing escalates on Windows or when the app
+        is already root.
+        """
+        if IS_WINDOWS or is_elevated():
+            return ""
+        chosen = self.config.get("privilege_helper") or ""
+        if chosen == "none":
+            return ""
+        if chosen:
+            return chosen
+        if Path(PRIVILEGED_WRAPPER).is_file() and self._uses_system_tool():
+            return "pkexec"
+        return ""
+
+    def _uses_system_tool(self) -> bool:
+        """True when the tool in use is the root-owned copy the wrapper runs.
+
+        The wrapper always runs its own framework_tool, whatever path the app
+        chose. Escalating anything else would quietly run a different binary
+        against the real EC: a test pointing at the mock did exactly that.
+        """
+        target = wrapper_tool()
+        if not self.path or not target:
+            return False
+        try:
+            return Path(self.path).resolve() == target.resolve()
+        except OSError:
+            return False
+
+    def ec_route(self) -> str:
+        """How EC calls get the privilege they need, or "" if they do not.
+
+        "root" or "administrator" when the app itself is elevated, "pkexec"
+        or "sudo" through a helper that is set up and has not been refused.
+        """
+        if is_elevated():
+            return "administrator" if IS_WINDOWS else "root"
+        helper = self.helper()
+        if helper == "pkexec":
+            return "" if self.pkexec_refused or self._check_privilege_setup() else "pkexec"
+        return helper
+
     def _check_privilege_setup(self) -> str:
-        if IS_WINDOWS or self.config.get("privilege_helper") != "pkexec":
+        if IS_WINDOWS or self.helper() != "pkexec":
             return ""
         if not Path(PRIVILEGED_WRAPPER).is_file():
             return (
@@ -378,6 +470,11 @@ class FrameworkTool:
             return (
                 "framework_tool is not in a system location, so the privileged wrapper "
                 "cannot run it. Copy it to /usr/local/bin (install.sh offers to)."
+            )
+        if self.path and not self._uses_system_tool():
+            return (
+                f"The pkexec wrapper runs {SYSTEM_TOOL_PATHS[0]}, not the framework_tool "
+                "selected in Settings, so EC calls are not escalated. Clear the path in Settings."
             )
         return ""
 
@@ -415,8 +512,8 @@ class FrameworkTool:
         # leave root-owned files in the user's config directory. Instead only
         # this call is escalated, through a fixed wrapper covered by a polkit
         # policy.
-        helper = self.config.get("privilege_helper") if privileged else ""
-        if helper and not IS_WINDOWS and not is_elevated():
+        helper = self.helper() if privileged else ""
+        if helper:
             if helper == "pkexec":
                 if not Path(PRIVILEGED_WRAPPER).is_file():
                     # Plain "pkexec framework_tool" would prompt on every call,
@@ -427,6 +524,11 @@ class FrameworkTool:
                     return (
                         f"{refused} is not allowed through the pkexec wrapper, which only "
                         "passes flags this application uses."
+                    )
+                if not self._uses_system_tool():
+                    return (
+                        f"pkexec runs {SYSTEM_TOOL_PATHS[0]}, not the framework_tool selected "
+                        "in Settings. Clear the path in Settings, or choose no helper."
                     )
                 full = ["pkexec", PRIVILEGED_WRAPPER]
             elif helper == "sudo":
@@ -486,15 +588,20 @@ class FrameworkTool:
         except subprocess.TimeoutExpired:
             # subprocess.run would kill and then wait without a limit. A child
             # started through pkexec runs as root and cannot be killed from
-            # here, so that wait could block the worker forever. Kill if we
-            # can, wait briefly, and otherwise abandon it. The Linux wrapper
-            # applies its own time limit as root.
+            # here. The wrapper ends it within WRAPPER_LIMIT plus
+            # WRAPPER_KILL_AFTER, so wait that long while still holding the
+            # EC lock: abandoning it let the next call reach the EC while
+            # this one was still running. Anything else gets 2 s after kill.
             try:
                 proc.kill()
             except (PermissionError, ProcessLookupError, OSError):
                 pass
+            grace = 2.0
+            if full[0] == "pkexec":
+                spent = time.perf_counter() - started
+                grace = max(grace, WRAPPER_LIMIT + WRAPPER_KILL_AFTER + 2 - spent)
             try:
-                proc.communicate(timeout=2)
+                proc.communicate(timeout=grace)
             except (subprocess.TimeoutExpired, ValueError, OSError):
                 log.warning("Abandoned an unkillable framework_tool process: %s", " ".join(args))
             elapsed = time.perf_counter() - started
@@ -505,6 +612,10 @@ class FrameworkTool:
         error = None
         if full[0] == "pkexec" and proc.returncode in PKEXEC_DENIED:
             error = "Authorisation was refused or cancelled (pkexec)."
+            self.pkexec_refused = True
+        elif full[0] == "pkexec" and proc.returncode == TIMEOUT_EXIT:
+            error = f"Timed out after {WRAPPER_LIMIT}s (the privileged wrapper's limit)."
+            log.warning("Wrapper time limit hit: %s", " ".join(args))
         result = Result(tuple(args), proc.returncode, stdout or "", stderr or "", elapsed, error)
         log.debug("run %s -> rc=%s in %.2fs", " ".join(args), result.returncode, elapsed)
         return result

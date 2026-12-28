@@ -19,6 +19,7 @@ from framework_system_tool.app import Application  # noqa: E402
 cfg = Config()
 assert str(cfg.path).startswith(CFG), f"config escaped the temp dir: {cfg.path}"
 cfg.set("tool_path", str(HERE / "mock_framework_tool.py"))
+cfg.set("privilege_helper", "none")  # never escalate to the real EC
 cfg.set("slow_interval", 0)   # refresh by hand below
 cfg.set("fast_interval", 1)
 
@@ -58,6 +59,23 @@ def outline_text(view):
 wait_for(lambda: app.tool.flags and app.tool.version)
 check("tool version is the number", app.tool.version == "0.6.7", app.tool.version)
 
+# On a Laptop 12 the stylus card stays, but is read only on request.
+Application = type(app)
+real_board = Application.board_size
+Application.board_size = property(lambda self: 12)
+sent = []
+real_submit = app.submit
+app.submit = lambda key, *a, **k: (sent.append(key), real_submit(key, *a, **k))[1]
+ports = app._pages["PortsPage"]
+app.show("PortsPage"); ports.refresh_slow(); settle(0.5)
+check("stylus card kept on a 12", "stylus-battery" in ports._views, list(ports._views))
+check("stylus not polled", "ports:stylus-battery" not in sent and "ports:intrusion" in sent, sent)
+ports._read("stylus-battery")
+check("stylus read on request", "ports:stylus-battery" in sent, sent)
+app.submit = real_submit
+Application.board_size = real_board
+settle(1)
+
 # Real --versions says Laptop 13 on any CI runner, whatever its DMI says.
 app.show("OverviewPage"); app._pages["OverviewPage"].refresh_slow()
 check("board known from --versions", wait_for(lambda: app.board_size == 13), app.board_size)
@@ -90,6 +108,38 @@ check("no audio card is not an error",
 check("real data still shown",
       wait_for(lambda: "Chassis status" in outline_text(ports._views["intrusion"])),
       outline_text(ports._views["intrusion"]))
+
+# EC access through pkexec. The mock is not in a system location, so model
+# the route rather than install a wrapper.
+from framework_system_tool.fwtool import Result  # noqa: E402
+app.tool.ec_route = lambda: "pkexec"
+app._update_badge()
+check("badge names pkexec", "pkexec" in app.badge.cget("text") and "fail" not in app.badge.cget("text"),
+      app.badge.cget("text"))
+check("an EC error is not blamed on root",
+      app.explain_failure(Result(("--pdports",), 0, "[ERROR] EC Response Code: InvalidCommand\n", "", 0.0))
+      == "EC Response Code: InvalidCommand",
+      app.explain_failure(Result(("--pdports",), 0, "[ERROR] EC Response Code: InvalidCommand\n", "", 0.0)))
+settings = app._pages["SettingsPage"]
+app.show("SettingsPage"); settings.refresh_fast(); settle(0.3)
+check("settings shows the route", "pkexec" in label(settings.tool_grid, "Elevation").lower(),
+      label(settings.tool_grid, "Elevation"))
+app.tool.ec_route = lambda: ""
+app._update_badge()
+check("no route says so", ("Not elevated" if sys.platform == "win32" else "Settings") in app.badge.cget("text"),
+      app.badge.cget("text"))
+check("no route hints at setup",
+      "pkexec" in app.explain_failure(Result(("--power",), 1, "", "Permission denied", 0.0))
+      or "administrator" in app.explain_failure(Result(("--power",), 1, "", "Permission denied", 0.0)).lower())
+del app.tool.ec_route
+
+report = app._pages["ReportPage"]
+app.show("ReportPage"); settle(0.5)
+report._start_queries([])
+queued = [args[0] for args, _h in report._pending]
+check("report skips another board's queries",
+      "--stylus-battery" not in queued and "--expansion-bay" not in queued, queued)
+settle(3)
 
 app.queue.shutdown()
 app.destroy()

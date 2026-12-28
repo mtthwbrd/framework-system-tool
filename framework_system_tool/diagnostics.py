@@ -113,7 +113,7 @@ def host_sections() -> list[Section]:
 def build_markdown(
     sections: list[Section],
     tool_path: str,
-    elevated: bool,
+    ec_access: bool,
     redact_serials: bool = True,
 ) -> str:
     stamp = time.strftime("%Y-%m-%d %H:%M:%S %Z")
@@ -123,15 +123,15 @@ def build_markdown(
         f"Collected {stamp} by Framework System Tool {__version__}.",
         f"Host platform: {platform.platform()}",
         f"framework_tool: {tool_path or 'not found'}",
-        f"Elevated: {'yes' if elevated else 'no'}",
+        f"EC access: {'yes' if ec_access else 'no'}",
     ]
     if redact_serials:
         parts.append("")
         parts.append("Serial numbers have been redacted.")
-    if not elevated:
+    if not ec_access:
         parts.append("")
         parts.append(
-            "> Collected without elevation, so embedded controller sections are "
+            "> Collected without EC access, so embedded controller sections are "
             "likely to be empty or to show errors."
         )
     parts.append("")

@@ -218,7 +218,7 @@ class OverviewPage(Page):
             self.thermal_note.configure(
                 text="Reading temperatures needs EC access. On Windows that means running as "
                 "Administrator; on Linux it means root."
-                if not self.app.elevated
+                if not self.app.ec_access
                 else result.text.strip()[:200]
             )
             return
